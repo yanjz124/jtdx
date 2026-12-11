@@ -5747,7 +5747,9 @@ void MainWindow::readFromStdout()                             //readFromStdout
           m_processAuto_done = false;  // allow process_Auto to run for the new call
         } else {
           if(m_config.write_decoded_debug())
-            writeToALLTXT("Cooldown breakthrough blocked: " + deCall + " calling us but in active QSO with " + m_hisCall);
+            writeToALLTXT(rr73Done && !inActiveReplyQSO
+                          ? "Cooldown breakthrough skipped: " + deCall + " already logged, it did not copy our RR73"
+                          : "Cooldown breakthrough blocked: " + deCall + " calling us but in active QSO with " + m_hisCall);
         }
       }
       if (!m_hisCall.isEmpty() && !deCall.isEmpty() && Radio::base_callsign (m_hisCall) == Radio::base_callsign (deCall)) ui->RxFreqSpinBox->setValue (decodedtext.frequencyOffset());
