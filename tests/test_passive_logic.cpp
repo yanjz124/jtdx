@@ -350,15 +350,39 @@ static void test_band_planner ()
   // A band measured recently as no busier than this one is not a target
   // (night of 2026-12-09: 40 m at 1.8/cycle left for 80 m last seen at 0.7).
   QList<BandScore> nsc;
-  BandScore n40; n40.band = "40m"; n40.score = 0.36; n40.observed = 1.8 / 25.; nsc << n40;
-  BandScore n80; n80.band = "80m"; n80.score = 0.88; n80.observed = 0.7 / 25.; nsc << n80;
+  BandScore n40; n40.band = "40m"; n40.score = 0.36; n40.decodes = 1.8; nsc << n40;
+  BandScore n80; n80.band = "80m"; n80.score = 0.88; n80.decodes = 0.7; nsc << n80;
   Observed weak40; weak40.cycles = 20; weak40.avg_decodes = 1.8;
   CHECK (decide_hop ("40m", nsc, 30, false, weak40, pol, &why).isEmpty ());     // 80 m was worse
   CHECK (why.contains ("80m"));
-  nsc[1].observed = 6. / 25.;
+  nsc[1].decodes = 6.;
   CHECK (decide_hop ("40m", nsc, 30, false, weak40, pol, &why) == "80m");       // 80 m was busier
-  nsc[1].observed = -1.;
+  nsc[1].decodes = -1.;
   CHECK (decide_hop ("40m", nsc, 30, false, weak40, pol, &why) == "80m");       // 80 m unmeasured
+
+  // Heard bands are rated against this station's busiest recent band, so a
+  // working 20 m at 5 decodes/cycle (5 W) is not abandoned for an unheard
+  // band's daylight prediction (2026-12-11: left 20 m for dead 17/30/15 m).
+  {
+    QDateTime noon = QDateTime::fromString ("2026-12-11T17:00:00Z", Qt::ISODate);
+    Solar sun; sun.valid = true; sun.sfi = 110.; sun.kp = 1.;
+    QHash<QString, Observed> obs;
+    Observed w20; w20.cycles = 20; w20.avg_decodes = 5.; w20.last_ms = noon.toMSecsSinceEpoch () - 60000;
+    obs.insert ("20m", w20);
+    auto s = score_bands ({"20m", "17m", "15m"}, "FM18", noon, sun, obs);
+    double s20 = -1, best_other = -1;
+    for (auto const& b : s) {
+      if (b.band == "20m") { s20 = b.score; CHECK (b.decodes == 5.); }
+      else best_other = qMax (best_other, b.score);
+    }
+    CHECK (s20 > best_other);
+    CHECK (decide_hop ("20m", s, 20, false, w20, pol, &why).isEmpty ());
+    // A dead band stays dead when it is the only one measured.
+    Observed d17; d17.cycles = 20; d17.avg_decodes = 1.5; d17.last_ms = w20.last_ms;
+    QHash<QString, Observed> only17; only17.insert ("17m", d17);
+    auto s2 = score_bands ({"17m"}, "FM18", noon, sun, only17);
+    CHECK (s2.value (0).observed < 0.25);
+  }
 
   // NOAA parsers (formats as served in December 2026, plus the older Kp array form).
   double sfi = 0, kp = -1;

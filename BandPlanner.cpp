@@ -151,6 +151,17 @@ QList<BandScore> score_bands (QList<QString> const& bands, QString const& grid,
   double elev = have_place ? sun_elevation_deg (lat, lon, utc) : 0.;
   int month = utc.toUTC ().date ().month ();
   qint64 now = utc.toMSecsSinceEpoch ();
+  // Rate what we heard against the busiest band this station has heard
+  // lately, not a fixed 25 decodes/cycle. A 5 W station hears ~5/cycle on
+  // a working band, which on the fixed scale scored 0.2 and lost to any
+  // unheard band's 0.6-0.9 prediction: on 2026-12-11 it left 20 m (where
+  // it was making QSOs) for 17, 30 and 15 m, all dead. The floor keeps a
+  // dead band dead when it is the only one measured.
+  double ref = 8.;
+  for (auto const& b : bands) {
+    Observed o = observed.value (b);
+    if (observed_activity (o, now) >= 0.) ref = qMax (ref, o.avg_decodes);
+  }
   for (auto const& b : bands) {
     BandScore s;
     s.band = b;
@@ -159,6 +170,8 @@ QList<BandScore> score_bands (QList<QString> const& bands, QString const& grid,
     Observed o = observed.value (b);
     s.observed = observed_activity (o, now);
     if (s.observed >= 0.) {
+      s.decodes = o.avg_decodes;
+      s.observed = clamp01 (o.avg_decodes / ref);
       // Fresh data wins more weight the newer it is.
       double age_min = (now - o.last_ms) / 60000.;
       double w = age_min < 30. ? 0.7 : 0.4;
@@ -187,8 +200,8 @@ QString decide_hop (QString const& current, QList<BandScore> const& scores,
   // the planner rotated between dead bands all night.
   bool measured_here = here.cycles >= 4;
   auto known_worse = [&] (BandScore const& s) {
-    return measured_here && s.band != current && s.observed >= 0.
-        && s.observed * 25. <= here.avg_decodes;
+    return measured_here && s.band != current && s.decodes >= 0.
+        && s.decodes <= here.avg_decodes;
   };
   BandScore const* best = nullptr;
   BandScore const* cur = nullptr;
@@ -204,7 +217,7 @@ QString decide_hop (QString const& current, QList<BandScore> const& scores,
   if (!best || best->band == current) {
     if (skipped && (!cur || skipped->score > cur->score))
       say (QString ("%1 was no busier (%2 decodes/cycle) when last heard")
-           .arg (skipped->band).arg (skipped->observed * 25., 0, 'f', 1));
+           .arg (skipped->band).arg (skipped->decodes, 0, 'f', 1));
     else
       say ("current band is the best choice");
     return {};

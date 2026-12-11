@@ -41,6 +41,7 @@ namespace BandPlanner
     QString band;
     double predicted = 0.;  // 0..1 from sun/solar model
     double observed = -1.;  // 0..1 from recent decodes, -1 if no fresh data
+    double decodes = -1.;   // average decodes/cycle behind "observed", -1 if none
     double score = 0.;      // blended 0..1
     QString reason;
   };
