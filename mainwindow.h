@@ -40,6 +40,7 @@
 #include "qsohistory.h"
 #include "StationTracker.h"
 #include "PassiveGoal.h"
+#include "AwardNeeds.h"
 #include "FccCompliance.h"
 #include "PowerMonitor.h"
 #include "BandPlanner.h"
@@ -633,6 +634,15 @@ private:
   bool m_passiveMode;
   QHash<QString, qint64> m_passiveCooldown;  // callsign -> cooldown expiry timestamp (ms)
   QHash<QString, int> m_passiveCooldownStrikes;  // callsign -> consecutive cooldowns (exponential backoff)
+  AwardNeeds m_awardNeeds;                 // award_needs.json from tools/wavelog_needs_sync.py
+  qint64 m_awardNeedsChecked = 0;          // last time the file was looked at (ms)
+  QProcess * m_awardSync = nullptr;        // running wavelog_needs_sync.py, if any
+  qint64 m_awardSyncRun = 0;               // when the sync was last started (ms)
+  QDateTime m_awardNeedsMtime;             // modification time of the loaded file
+  QString m_activeContest;                 // contest announced in ALL.TXT, empty when none
+  QHash<QString, QString> m_cqTag;         // base call -> word after CQ ("POTA", "TEST"), empty for plain CQ
+  QSet<QString> m_awardLogged;             // award targets already announced in ALL.TXT
+  void passive_refresh_award_needs ();
   QHash<QString, PassiveCandidate> m_passiveCandidates;
   // Per-band snapshots of candidates + cooldowns. Switching bands saves the
   // active state and restores the target band's prior state. Keyed by band

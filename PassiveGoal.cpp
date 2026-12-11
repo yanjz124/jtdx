@@ -74,6 +74,8 @@ Goal goal_from_key (QString const& key)
 
 bool is_goal_target (Goal goal, Features const& f)
 {
+  // An award the user is chasing outranks whatever the goal is hunting.
+  if (!f.award_need.isEmpty ()) return true;
   switch (goal) {
     case Goal::Balanced:     return f.prio >= 5 || f.new_dxcc || f.new_dxcc_band;
     case Goal::MaxQsoRate:   return false;
@@ -135,12 +137,21 @@ int score (Goal goal, Features const& f)
       if (f.distance_km < 8000) s += b.region;
       break;
   }
+  // Awards and events apply to every goal. A needed award entity beats a
+  // new DXCC (120) and ignores propagation guesses; a park activator gets a
+  // nudge worth about one JTDX priority tier.
+  if (!f.award_need.isEmpty ()) s += 150 + (b.region < 0 ? -b.region : 0);
+  if (f.pota) s += 25;
   return s;
 }
 
 int retry_budget (Goal goal, Features const& f, int base_retries)
 {
   int base = qMax (1, base_retries);
+  if (!f.award_need.isEmpty ()) {
+    // Rare and wanted: stay longer than for an ordinary goal target.
+    return qMin (base + 6, 12);
+  }
   if (goal == Goal::MaxQsoRate) {
     // Cut losses fast; a station that has not answered in two tries rarely
     // answers on the fourth, and there is usually someone else CQing.
@@ -159,6 +170,8 @@ QStringList explain (Goal goal, Features const& f)
 {
   QStringList why;
   if (f.pinned) { why << QStringLiteral ("pinned by you"); return why; }
+  if (!f.award_need.isEmpty ()) why << QStringLiteral ("needed for %1").arg (f.award_need);
+  if (f.pota) why << QStringLiteral ("POTA activator");
   if (f.new_dxcc) why << QStringLiteral ("new DXCC");
   else if (f.new_dxcc_band) why << QStringLiteral ("new DXCC on band");
   if (f.new_cqz) why << QStringLiteral ("new CQ zone");

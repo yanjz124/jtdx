@@ -3877,6 +3877,9 @@ PassiveGoal::Features MainWindow::passive_features(QString const& call, int prio
   b4 = b4bm = true;
   m_logBook.matchCall(call, cn, b4, b4bm, dial, m_mode);
   f.new_call = !b4;
+  if (cn.isEmpty()) m_logBook.getDXCC(call, cn);
+  f.award_need = m_awardNeeds.need_reason(cn);
+  f.pota = AwardNeeds::is_pota_tag(m_cqTag.value(base));
 
   StationTracker::Behavior const& b = m_stationTracker.get(base);
   QString grid = grid_in.length() >= 4 ? grid_in : b.grid;
@@ -4206,8 +4209,78 @@ bool MainWindow::passive_should_skip_for_region(QString const& call, int prio,
   return true;
 }
 
+void MainWindow::passive_refresh_award_needs()
+{
+  qint64 now = m_jtdxtime->currentMSecsSinceEpoch2();
+  if (now - m_awardNeedsChecked < 60000) return;
+  m_awardNeedsChecked = now;
+  // Refresh the needs from Wavelog at startup and every 6 hours by running
+  // the bundled sync script in the background. It writes award_needs.json,
+  // which the code below picks up on the next check after it changes.
+  if (!m_awardSync && (m_awardSyncRun == 0 || now - m_awardSyncRun > 6 * 3600 * 1000LL)) {
+    m_awardSyncRun = now;
+    QString script = m_config.data_dir().absoluteFilePath("wavelog_needs_sync.py");
+    QString python = QStandardPaths::findExecutable("pythonw");
+    if (python.isEmpty()) python = QStandardPaths::findExecutable("python");
+    if (!QFileInfo::exists(script) || python.isEmpty()) {
+      writeToALLTXT(QString("Award sync: not run (%1)")
+                    .arg(python.isEmpty() ? "Python not found" : "script missing: " + script));
+    } else {
+      m_awardSync = new QProcess(this);
+      m_awardSync->setProcessChannelMode(QProcess::MergedChannels);
+      connect(m_awardSync, static_cast<void (QProcess::*)(int, QProcess::ExitStatus)>(&QProcess::finished),
+              this, [this](int code, QProcess::ExitStatus status) {
+        QString out = QString::fromUtf8(m_awardSync->readAll()).trimmed().replace('\n', " | ");
+        writeToALLTXT(QString("Award sync %1: %2")
+                      .arg(status == QProcess::NormalExit && code == 0 ? "done" : QString("failed (%1)").arg(code))
+                      .arg(out.left(300)));
+        m_awardSync->deleteLater();
+        m_awardSync = nullptr;
+        m_awardNeedsChecked = 0;   // pick up the new file on the next cycle
+      });
+      connect(m_awardSync, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) {
+        if (m_awardSync && m_awardSync->state() == QProcess::NotRunning) {
+          writeToALLTXT("Award sync failed to start: " + m_awardSync->errorString());
+          m_awardSync->deleteLater();
+          m_awardSync = nullptr;
+        }
+      });
+      m_awardSync->start(python, {script, "--out", m_dataDir.absoluteFilePath("award_needs.json")});
+    }
+  }
+
+  QFileInfo fi(m_dataDir.absoluteFilePath("award_needs.json"));
+  if (fi.exists() && fi.lastModified() != m_awardNeedsMtime) {
+    QFile f(fi.absoluteFilePath());
+    QString err;
+    if (f.open(QIODevice::ReadOnly) && m_awardNeeds.load(f.readAll(), &err)) {
+      m_awardLogged.clear();
+      QStringList contests;
+      for (auto const& c : m_awardNeeds.contests())
+        contests << QString("%1 %2").arg(c.name)
+                    .arg(QDateTime::fromMSecsSinceEpoch(c.start_ms, Qt::UTC).toString("MM-dd hh:mm'Z'"));
+      writeToALLTXT(QString("Award needs loaded (Wavelog %1): %2 needed entities, %3 digital contests%4")
+                    .arg(m_awardNeeds.updated()).arg(m_awardNeeds.need_count())
+                    .arg(contests.size()).arg(contests.isEmpty() ? QString() : ": " + contests.join(", ")));
+    } else {
+      writeToALLTXT("Award needs: could not read award_needs.json: " + (err.isEmpty() ? f.errorString() : err));
+    }
+    m_awardNeedsMtime = fi.lastModified();
+  }
+  AwardNeeds::Contest c = m_awardNeeds.active_contest(now);
+  if (c.name != m_activeContest) {
+    if (!c.name.isEmpty())
+      writeToALLTXT(QString("Contest on: %1 until %2; contest CQs are skipped (JTDX cannot send contest exchanges)")
+                    .arg(c.name).arg(QDateTime::fromMSecsSinceEpoch(c.end_ms, Qt::UTC).toString("MM-dd hh:mm'Z'")));
+    else
+      writeToALLTXT(QString("Contest over: %1").arg(m_activeContest));
+    m_activeContest = c.name;
+  }
+}
+
 void MainWindow::passive_save_cooldowns()
 {
+
   QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
   QDir().mkpath(dir);
   QFile f(dir + "/cooldowns.json");
@@ -5028,6 +5101,7 @@ void MainWindow::process_Auto()
     // candidate; we apply our extra filters (cooldown, region, busy, retry
     // fatigue) and loop with a skip-set if rejected. Up to 8 attempts to
     // bound worst-case CPU; in practice 1-2 iterations is typical.
+    if (m_passiveMode) passive_refresh_award_needs();
     QSet<QString> tried_skip;
     QStringList rejected_log;  // for status-bar idle-reason summary
     int best_score = -999;
@@ -5062,6 +5136,14 @@ void MainWindow::process_Auto()
           rejected_log << QString("%1:cooldown").arg(try_call);
           continue;
         }
+        // Contest CQs expect a contest exchange (RTTY Roundup, Field Day,
+        // VHF tests, WW Digi) that JTDX cannot send, so the QSO would never
+        // complete. Leave them alone rather than burn calls on them.
+        if (AwardNeeds::is_contest_tag(m_cqTag.value(base))) {
+          tried_skip.insert(try_call);
+          rejected_log << QString("%1:contest-exchange").arg(try_call);
+          continue;
+        }
         // Hard skip: stations already worked on this band+mode are struck
         // through in band activity and aren't candidates for QSO. Skip
         // unconditionally — the user's expectation matches the visual
@@ -5090,6 +5172,10 @@ void MainWindow::process_Auto()
         // Record for the candidate panel (visualize the ranking).
         note_passive_candidate(try_call, try_prio, sc, continent, cn);
         m_passiveCandidates[base].why = PassiveGoal::explain(m_passiveGoal, feat).join(", ");
+        if (!feat.award_need.isEmpty() && !m_awardLogged.contains(base)) {
+          m_awardLogged.insert(base);
+          writeToALLTXT(QString("Award: %1 needed for %2, top priority").arg(try_call).arg(feat.award_need));
+        }
         if (sc > best_score) {
           best_score = sc;
           best_call = try_call;
@@ -5558,6 +5644,8 @@ void MainWindow::readFromStdout()                             //readFromStdout
       // we want the latest signal data available to whatever runs next.
       if (!deCall.isEmpty()) {
         bool isCq = decodedtextmsg.startsWith("CQ ") || decodedtextmsg.contains(" CQ ");
+        if (isCq) m_cqTag.insert(Radio::base_callsign(deCall),
+                                 AwardNeeds::cq_tag(decodedtextmsg.mid(qMax(0, decodedtextmsg.indexOf("CQ ")))));
         m_stationTracker.note_decode(deCall,
                                      decodedtext.call(),  // first call in msg = target
                                      m_baseCall,

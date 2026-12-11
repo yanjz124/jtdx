@@ -12,6 +12,7 @@
 #include "StationTracker.h"
 #include "PowerMonitor.h"
 #include "BandPlanner.h"
+#include "AwardNeeds.h"
 #include <QDateTime>
 #include <cmath>
 
@@ -372,6 +373,49 @@ static void test_band_planner ()
   CHECK (!parse_kp ("[]", kp));
 }
 
+static void test_award_needs ()
+{
+  AwardNeeds n;
+  CHECK (!n.load ("not json"));
+  CHECK (n.load (R"({"updated":"2026-12-11T14:00:00Z",
+    "needed_entities":[{"entity":"Alaska","award":"WAS"},{"entity":"Hawaii","award":"WAS"}],
+    "contests":[{"name":"ARRL RTTY Roundup","start":"2027-01-02T18:00:00Z","end":"2027-01-04T00:00:00Z"},
+                {"name":"bad","start":"2027-01-05T00:00:00Z","end":"2027-01-04T00:00:00Z"}]})"));
+  CHECK (n.need_count () == 2);
+  CHECK (n.need_reason ("NA,Alaska,1,1") == "WAS: Alaska");
+  CHECK (n.need_reason ("OC,Hawaii,31,61") == "WAS: Hawaii");
+  CHECK (n.need_reason ("NA,United States,5,8").isEmpty ());
+  CHECK (n.contests ().size () == 1);   // end before start is dropped
+  qint64 during = QDateTime::fromString ("2027-01-03T12:00:00Z", Qt::ISODate).toMSecsSinceEpoch ();
+  qint64 after = QDateTime::fromString ("2027-01-04T00:00:00Z", Qt::ISODate).toMSecsSinceEpoch ();
+  CHECK (n.active_contest (during).name == "ARRL RTTY Roundup");
+  CHECK (n.active_contest (after).name.isEmpty ());
+  CHECK (!n.load ("[1,2]"));            // a bad file keeps what was loaded
+  CHECK (n.need_count () == 2);
+
+  CHECK (AwardNeeds::cq_tag ("CQ POTA K1ABC FN42") == "POTA");
+  CHECK (AwardNeeds::cq_tag ("CQ K1ABC FN42").isEmpty ());
+  CHECK (AwardNeeds::cq_tag ("CQ RU W9XYZ EN52") == "RU");
+  CHECK (AwardNeeds::cq_tag ("CQ 145 K1ABC FN42").isEmpty ());
+  CHECK (AwardNeeds::cq_tag ("K1ABC W9XYZ -10").isEmpty ());
+  CHECK (AwardNeeds::is_pota_tag ("POTA"));
+  CHECK (AwardNeeds::is_contest_tag ("TEST") && AwardNeeds::is_contest_tag ("RU"));
+  CHECK (!AwardNeeds::is_contest_tag ("DX") && !AwardNeeds::is_contest_tag ("POTA"));
+
+  // An award entity outranks a new DXCC under every goal and gets extra tries.
+  Features award; award.award_need = "WAS: Alaska"; award.region_hears_us = -1;
+  Features dxcc; dxcc.new_dxcc = true;
+  for (int g = 0; g < PassiveGoal::kGoalCount; ++g) {
+    CHECK (PassiveGoal::score (Goal (g), award) > PassiveGoal::score (Goal (g), dxcc));
+    CHECK (PassiveGoal::is_goal_target (Goal (g), award));
+  }
+  CHECK (PassiveGoal::retry_budget (Goal::MaxQsoRate, award, 6) == 12);
+  Features pota; pota.pota = true;
+  Features plain;
+  CHECK (PassiveGoal::score (Goal::Balanced, pota) == PassiveGoal::score (Goal::Balanced, plain) + 25);
+  CHECK (PassiveGoal::explain (Goal::Balanced, award).contains ("needed for WAS: Alaska"));
+}
+
 int main ()
 {
   test_privileges ();
@@ -382,6 +426,7 @@ int main ()
   test_station_tracker ();
   test_power_monitor ();
   test_band_planner ();
+  test_award_needs ();
   std::printf ("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
