@@ -682,6 +682,8 @@ private:
   QString m_triesLoggedCall;
   QString m_callCapCall;
   int m_callCapCount = 0;
+  QString m_rr73CapCall;                   // station we are resending RR73 to
+  int m_rr73CapCount = 0;                  // RR73 resends to it, separate from the call cap
   bool m_atuQsyActive {false};     // rig is briefly on the ATU tune frequency
   bool m_decodeMixedBand {false};  // current decode cycle started before the last band change
   qint64 m_lastAutoBandCheckMs = 0;

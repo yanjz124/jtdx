@@ -4900,10 +4900,10 @@ void MainWindow::process_Auto()
       // count cannot stop this either when they hop frequency every cycle
       // (N1EZ alternated 1033/2033 Hz and got 8+ RR73s at 19:08-19:11Z).
       QString capBase = Radio::base_callsign(hisCall);
-      if (capBase != m_callCapCall) { m_callCapCall = capBase; m_callCapCount = 0; }
-      if (++m_callCapCount > 4) {
+      if (capBase != m_rr73CapCall) { m_rr73CapCall = capBase; m_rr73CapCount = 0; }
+      if (++m_rr73CapCount > 4) {
         writeToALLTXT(QString("Passive mode: %1 did not copy RR73 after %2 sends; QSO is logged, moving on")
-                      .arg(hisCall).arg(m_callCapCount - 1));
+                      .arg(hisCall).arg(m_rr73CapCount - 1));
         update_autoseq_status(tr("%1 did not copy RR73, moving on").arg(hisCall));
         m_rr73GaveUp.insert(capBase, m_jtdxtime->currentMSecsSinceEpoch2());
         passive_apply_cooldown(hisCall, m_config.cooldownIgnored());
@@ -4912,12 +4912,14 @@ void MainWindow::process_Auto()
         hisCall = m_hisCall;
         grid = m_hisGrid;
         m_status = QsoHistory::NONE;
-        m_callCapCall.clear();
-        m_callCapCount = 0;
+        m_rr73CapCall.clear();
+        m_rr73CapCount = 0;
       }
     } else if (!hisCall.isEmpty() && m_status >= QsoHistory::RREPORT) {
       m_callCapCall.clear();
       m_callCapCount = 0;
+      m_rr73CapCall.clear();
+      m_rr73CapCount = 0;
     }
     if(m_config.write_decoded_debug()) {
       QString StrDirection = "";
