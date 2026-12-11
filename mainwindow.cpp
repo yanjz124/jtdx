@@ -5577,10 +5577,18 @@ void MainWindow::readFromStdout()                             //readFromStdout
         }
         // Edge case #15: a station that's CQing while on our cooldown list
         // is back on the air and active. Remove them so they're eligible.
-        if (isCq && m_passiveCooldown.contains(Radio::base_callsign(deCall))) {
+        // Only lift once the station has sat out at least half its cooldown, and
+        // never after two strikes: a station still CQing right after ignoring
+        // us is usually the same CQ run that could not hear us (N2LZP was
+        // lifted within a minute of each give-up and called 27 times).
+        QString cdBase = Radio::base_callsign(deCall);
+        qint64 cdRemaining = m_passiveCooldown.value(cdBase, 0) - m_jtdxtime->currentMSecsSinceEpoch2();
+        int cdStrikes = m_passiveCooldownStrikes.value(cdBase, 0);
+        bool cdLift = cdStrikes <= 1 && cdRemaining <= qint64(m_config.cooldownIgnored()) * 30000;
+        if (isCq && cdLift && m_passiveCooldown.contains(cdBase)) {
           // Keep the strike count: a station that did not hear us last time
           // still gets a longer cooldown if it ignores us again.
-          m_passiveCooldown.remove(Radio::base_callsign(deCall));
+          m_passiveCooldown.remove(cdBase);
           writeToALLTXT(QString("Cooldown lifted: %1 is CQing again (strikes kept: %2)")
                         .arg(deCall).arg(m_passiveCooldownStrikes.value(Radio::base_callsign(deCall), 0)));
         }
