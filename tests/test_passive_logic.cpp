@@ -12,6 +12,7 @@
 #include "StationTracker.h"
 #include "PowerMonitor.h"
 #include "BandPlanner.h"
+#include "AwardNeeds.h"
 #include <QDateTime>
 #include <cmath>
 
@@ -349,15 +350,39 @@ static void test_band_planner ()
   // A band measured recently as no busier than this one is not a target
   // (night of 2026-12-09: 40 m at 1.8/cycle left for 80 m last seen at 0.7).
   QList<BandScore> nsc;
-  BandScore n40; n40.band = "40m"; n40.score = 0.36; n40.observed = 1.8 / 25.; nsc << n40;
-  BandScore n80; n80.band = "80m"; n80.score = 0.88; n80.observed = 0.7 / 25.; nsc << n80;
+  BandScore n40; n40.band = "40m"; n40.score = 0.36; n40.decodes = 1.8; nsc << n40;
+  BandScore n80; n80.band = "80m"; n80.score = 0.88; n80.decodes = 0.7; nsc << n80;
   Observed weak40; weak40.cycles = 20; weak40.avg_decodes = 1.8;
   CHECK (decide_hop ("40m", nsc, 30, false, weak40, pol, &why).isEmpty ());     // 80 m was worse
   CHECK (why.contains ("80m"));
-  nsc[1].observed = 6. / 25.;
+  nsc[1].decodes = 6.;
   CHECK (decide_hop ("40m", nsc, 30, false, weak40, pol, &why) == "80m");       // 80 m was busier
-  nsc[1].observed = -1.;
+  nsc[1].decodes = -1.;
   CHECK (decide_hop ("40m", nsc, 30, false, weak40, pol, &why) == "80m");       // 80 m unmeasured
+
+  // Heard bands are rated against this station's busiest recent band, so a
+  // working 20 m at 5 decodes/cycle (5 W) is not abandoned for an unheard
+  // band's daylight prediction (2026-12-11: left 20 m for dead 17/30/15 m).
+  {
+    QDateTime noon = QDateTime::fromString ("2026-12-11T17:00:00Z", Qt::ISODate);
+    Solar sun; sun.valid = true; sun.sfi = 110.; sun.kp = 1.;
+    QHash<QString, Observed> obs;
+    Observed w20; w20.cycles = 20; w20.avg_decodes = 5.; w20.last_ms = noon.toMSecsSinceEpoch () - 60000;
+    obs.insert ("20m", w20);
+    auto s = score_bands ({"20m", "17m", "15m"}, "FM18", noon, sun, obs);
+    double s20 = -1, best_other = -1;
+    for (auto const& b : s) {
+      if (b.band == "20m") { s20 = b.score; CHECK (b.decodes == 5.); }
+      else best_other = qMax (best_other, b.score);
+    }
+    CHECK (s20 > best_other);
+    CHECK (decide_hop ("20m", s, 20, false, w20, pol, &why).isEmpty ());
+    // A dead band stays dead when it is the only one measured.
+    Observed d17; d17.cycles = 20; d17.avg_decodes = 1.5; d17.last_ms = w20.last_ms;
+    QHash<QString, Observed> only17; only17.insert ("17m", d17);
+    auto s2 = score_bands ({"17m"}, "FM18", noon, sun, only17);
+    CHECK (s2.value (0).observed < 0.25);
+  }
 
   // NOAA parsers (formats as served in December 2026, plus the older Kp array form).
   double sfi = 0, kp = -1;
@@ -372,6 +397,49 @@ static void test_band_planner ()
   CHECK (!parse_kp ("[]", kp));
 }
 
+static void test_award_needs ()
+{
+  AwardNeeds n;
+  CHECK (!n.load ("not json"));
+  CHECK (n.load (R"({"updated":"2026-12-11T14:00:00Z",
+    "needed_entities":[{"entity":"Alaska","award":"WAS"},{"entity":"Hawaii","award":"WAS"}],
+    "contests":[{"name":"ARRL RTTY Roundup","start":"2027-01-02T18:00:00Z","end":"2027-01-04T00:00:00Z"},
+                {"name":"bad","start":"2027-01-05T00:00:00Z","end":"2027-01-04T00:00:00Z"}]})"));
+  CHECK (n.need_count () == 2);
+  CHECK (n.need_reason ("NA,Alaska,1,1") == "WAS: Alaska");
+  CHECK (n.need_reason ("OC,Hawaii,31,61") == "WAS: Hawaii");
+  CHECK (n.need_reason ("NA,United States,5,8").isEmpty ());
+  CHECK (n.contests ().size () == 1);   // end before start is dropped
+  qint64 during = QDateTime::fromString ("2027-01-03T12:00:00Z", Qt::ISODate).toMSecsSinceEpoch ();
+  qint64 after = QDateTime::fromString ("2027-01-04T00:00:00Z", Qt::ISODate).toMSecsSinceEpoch ();
+  CHECK (n.active_contest (during).name == "ARRL RTTY Roundup");
+  CHECK (n.active_contest (after).name.isEmpty ());
+  CHECK (!n.load ("[1,2]"));            // a bad file keeps what was loaded
+  CHECK (n.need_count () == 2);
+
+  CHECK (AwardNeeds::cq_tag ("CQ POTA K1ABC FN42") == "POTA");
+  CHECK (AwardNeeds::cq_tag ("CQ K1ABC FN42").isEmpty ());
+  CHECK (AwardNeeds::cq_tag ("CQ RU W9XYZ EN52") == "RU");
+  CHECK (AwardNeeds::cq_tag ("CQ 145 K1ABC FN42").isEmpty ());
+  CHECK (AwardNeeds::cq_tag ("K1ABC W9XYZ -10").isEmpty ());
+  CHECK (AwardNeeds::is_pota_tag ("POTA"));
+  CHECK (AwardNeeds::is_contest_tag ("TEST") && AwardNeeds::is_contest_tag ("RU"));
+  CHECK (!AwardNeeds::is_contest_tag ("DX") && !AwardNeeds::is_contest_tag ("POTA"));
+
+  // An award entity outranks a new DXCC under every goal and gets extra tries.
+  Features award; award.award_need = "WAS: Alaska"; award.region_hears_us = -1;
+  Features dxcc; dxcc.new_dxcc = true;
+  for (int g = 0; g < PassiveGoal::kGoalCount; ++g) {
+    CHECK (PassiveGoal::score (Goal (g), award) > PassiveGoal::score (Goal (g), dxcc));
+    CHECK (PassiveGoal::is_goal_target (Goal (g), award));
+  }
+  CHECK (PassiveGoal::retry_budget (Goal::MaxQsoRate, award, 6) == 12);
+  Features pota; pota.pota = true;
+  Features plain;
+  CHECK (PassiveGoal::score (Goal::Balanced, pota) == PassiveGoal::score (Goal::Balanced, plain) + 25);
+  CHECK (PassiveGoal::explain (Goal::Balanced, award).contains ("needed for WAS: Alaska"));
+}
+
 int main ()
 {
   test_privileges ();
@@ -382,6 +450,7 @@ int main ()
   test_station_tracker ();
   test_power_monitor ();
   test_band_planner ();
+  test_award_needs ();
   std::printf ("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

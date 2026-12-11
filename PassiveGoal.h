@@ -52,6 +52,10 @@ namespace PassiveGoal
     // +1 their continent hears us, -1 it does not, 0 unknown.
     int region_hears_us = 0;
 
+    // Awards and events, from AwardNeeds (Wavelog) and the CQ text.
+    QString award_need;             // "WAS: Alaska" when needed; empty if not
+    bool pota = false;              // calling CQ POTA (park activator)
+
     bool pinned = false;            // user double-clicked: always first
   };
 

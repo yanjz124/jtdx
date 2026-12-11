@@ -249,6 +249,7 @@ set (wsjtx_CXXSRCS
   StationTracker.cpp
   FccCompliance.cpp
   PassiveGoal.cpp
+  AwardNeeds.cpp
   PowerMonitor.cpp
   BandPlanner.cpp
   SolarFeed.cpp
@@ -1337,6 +1338,7 @@ install (FILES
   contrib/Ephemeris/JPLEPH
   contrib/CallDB/ALLCALL7.TXT
   contrib/CallDB/CALL3.TXT
+  tools/wavelog_needs_sync.py
   DESTINATION ${CMAKE_INSTALL_DATADIR}/${CMAKE_PROJECT_NAME}
   #COMPONENT runtime
   )
@@ -1632,6 +1634,7 @@ if (JTDX_BUILD_LOGIC_TESTS)
     tests/test_passive_logic.cpp
     FccCompliance.cpp
     PassiveGoal.cpp
+    AwardNeeds.cpp
     PowerMonitor.cpp
     BandPlanner.cpp
     StationTracker.cpp

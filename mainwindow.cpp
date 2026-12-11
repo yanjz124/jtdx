@@ -3877,6 +3877,9 @@ PassiveGoal::Features MainWindow::passive_features(QString const& call, int prio
   b4 = b4bm = true;
   m_logBook.matchCall(call, cn, b4, b4bm, dial, m_mode);
   f.new_call = !b4;
+  if (cn.isEmpty()) m_logBook.getDXCC(call, cn);
+  f.award_need = m_awardNeeds.need_reason(cn);
+  f.pota = AwardNeeds::is_pota_tag(m_cqTag.value(base));
 
   StationTracker::Behavior const& b = m_stationTracker.get(base);
   QString grid = grid_in.length() >= 4 ? grid_in : b.grid;
@@ -4147,7 +4150,15 @@ void MainWindow::auto_band_tick()
   qint64 tr_ms = qint64(m_TRperiod * 1000.);
   // Mid-QSO we transmit at least every other cycle, so a recent TX means
   // a contact may still be open (waiting for RR73/73 or a retry).
-  bool busy = m_transmitting || m_tune || now - qint64(m_mslastTX) < 3 * tr_ms;
+  // But passive mode calls someone nearly every cycle, so "transmitted
+  // recently" alone kept the planner on a dead band for hours (stuck on 40m
+  // from 11:24 to 14:45Z while nobody answered). Only hold the band once
+  // the other station has answered us (report stage or later).
+  // SREPORT sorts after RREPORT but only means we sent a report (passive mode
+  // answers a CQ with one straight away), so it does not count.
+  bool qsoOpen = !m_hisCall.isEmpty() && m_status >= QsoHistory::RREPORT && m_status < QsoHistory::FIN
+                 && m_status != QsoHistory::SREPORT && now - qint64(m_mslastTX) < 3 * tr_ms;
+  bool busy = m_transmitting || m_tune || qsoOpen;
   QString why;
   QString target = BandPlanner::decide_hop(m_currentBand, scores, (now - m_bandArrivedMs) / 60000.,
                                            busy, m_bandObserved.value(m_currentBand), {}, &why);
@@ -4173,11 +4184,17 @@ void MainWindow::passive_apply_cooldown(QString const& call, int duration_minute
   if (base.isEmpty()) return;
   // Exponential backoff: each consecutive cooldown for this station
   // multiplies the duration by 1.5 (capped at 30 min).
+  // Strikes outlive the cooldown itself, so a station that keeps ignoring
+  // us waits longer each time; they are forgotten after two quiet hours.
+  qint64 nowMs = m_jtdxtime->currentMSecsSinceEpoch2();
+  if (nowMs - m_passiveStrikeMs.value(base, nowMs) > 2 * 3600 * 1000LL)
+    m_passiveCooldownStrikes.remove(base);
   int strikes = m_passiveCooldownStrikes.value(base, 0);
   double mul = qPow(1.5, double(strikes));
   int minutes = qBound(1, int(duration_minutes_base * mul), 30);
-  m_passiveCooldown.insert(base, m_jtdxtime->currentMSecsSinceEpoch2() + qint64(minutes) * 60000);
+  m_passiveCooldown.insert(base, nowMs + qint64(minutes) * 60000);
   m_passiveCooldownStrikes.insert(base, strikes + 1);
+  m_passiveStrikeMs.insert(base, nowMs);
   passive_save_cooldowns();
 }
 
@@ -4206,8 +4223,78 @@ bool MainWindow::passive_should_skip_for_region(QString const& call, int prio,
   return true;
 }
 
+void MainWindow::passive_refresh_award_needs()
+{
+  qint64 now = m_jtdxtime->currentMSecsSinceEpoch2();
+  if (now - m_awardNeedsChecked < 60000) return;
+  m_awardNeedsChecked = now;
+  // Refresh the needs from Wavelog at startup and every 6 hours by running
+  // the bundled sync script in the background. It writes award_needs.json,
+  // which the code below picks up on the next check after it changes.
+  if (!m_awardSync && (m_awardSyncRun == 0 || now - m_awardSyncRun > 6 * 3600 * 1000LL)) {
+    m_awardSyncRun = now;
+    QString script = m_config.data_dir().absoluteFilePath("wavelog_needs_sync.py");
+    QString python = QStandardPaths::findExecutable("pythonw");
+    if (python.isEmpty()) python = QStandardPaths::findExecutable("python");
+    if (!QFileInfo::exists(script) || python.isEmpty()) {
+      writeToALLTXT(QString("Award sync: not run (%1)")
+                    .arg(python.isEmpty() ? "Python not found" : "script missing: " + script));
+    } else {
+      m_awardSync = new QProcess(this);
+      m_awardSync->setProcessChannelMode(QProcess::MergedChannels);
+      connect(m_awardSync, static_cast<void (QProcess::*)(int, QProcess::ExitStatus)>(&QProcess::finished),
+              this, [this](int code, QProcess::ExitStatus status) {
+        QString out = QString::fromUtf8(m_awardSync->readAll()).trimmed().replace('\n', " | ");
+        writeToALLTXT(QString("Award sync %1: %2")
+                      .arg(status == QProcess::NormalExit && code == 0 ? "done" : QString("failed (%1)").arg(code))
+                      .arg(out.left(300)));
+        m_awardSync->deleteLater();
+        m_awardSync = nullptr;
+        m_awardNeedsChecked = 0;   // pick up the new file on the next cycle
+      });
+      connect(m_awardSync, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) {
+        if (m_awardSync && m_awardSync->state() == QProcess::NotRunning) {
+          writeToALLTXT("Award sync failed to start: " + m_awardSync->errorString());
+          m_awardSync->deleteLater();
+          m_awardSync = nullptr;
+        }
+      });
+      m_awardSync->start(python, {script, "--out", m_dataDir.absoluteFilePath("award_needs.json")});
+    }
+  }
+
+  QFileInfo fi(m_dataDir.absoluteFilePath("award_needs.json"));
+  if (fi.exists() && fi.lastModified() != m_awardNeedsMtime) {
+    QFile f(fi.absoluteFilePath());
+    QString err;
+    if (f.open(QIODevice::ReadOnly) && m_awardNeeds.load(f.readAll(), &err)) {
+      m_awardLogged.clear();
+      QStringList contests;
+      for (auto const& c : m_awardNeeds.contests())
+        contests << QString("%1 %2").arg(c.name)
+                    .arg(QDateTime::fromMSecsSinceEpoch(c.start_ms, Qt::UTC).toString("MM-dd hh:mm'Z'"));
+      writeToALLTXT(QString("Award needs loaded (Wavelog %1): %2 needed entities, %3 digital contests%4")
+                    .arg(m_awardNeeds.updated()).arg(m_awardNeeds.need_count())
+                    .arg(contests.size()).arg(contests.isEmpty() ? QString() : ": " + contests.join(", ")));
+    } else {
+      writeToALLTXT("Award needs: could not read award_needs.json: " + (err.isEmpty() ? f.errorString() : err));
+    }
+    m_awardNeedsMtime = fi.lastModified();
+  }
+  AwardNeeds::Contest c = m_awardNeeds.active_contest(now);
+  if (c.name != m_activeContest) {
+    if (!c.name.isEmpty())
+      writeToALLTXT(QString("Contest on: %1 until %2; contest CQs are skipped (JTDX cannot send contest exchanges)")
+                    .arg(c.name).arg(QDateTime::fromMSecsSinceEpoch(c.end_ms, Qt::UTC).toString("MM-dd hh:mm'Z'")));
+    else
+      writeToALLTXT(QString("Contest over: %1").arg(m_activeContest));
+    m_activeContest = c.name;
+  }
+}
+
 void MainWindow::passive_save_cooldowns()
 {
+
   QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
   QDir().mkpath(dir);
   QFile f(dir + "/cooldowns.json");
@@ -4807,9 +4894,32 @@ void MainWindow::process_Auto()
         m_callCapCall.clear();
         m_callCapCount = 0;
       }
+    } else if (m_passiveMode && !m_houndMode && !hisCall.isEmpty() && m_status == QsoHistory::RRREPORT) {
+      // They keep sending R+report because they never copy our RR73. The
+      // QSO is already logged; resend a few times, then move on. The retry
+      // count cannot stop this either when they hop frequency every cycle
+      // (N1EZ alternated 1033/2033 Hz and got 8+ RR73s at 19:08-19:11Z).
+      QString capBase = Radio::base_callsign(hisCall);
+      if (capBase != m_rr73CapCall) { m_rr73CapCall = capBase; m_rr73CapCount = 0; }
+      if (++m_rr73CapCount > 4) {
+        writeToALLTXT(QString("Passive mode: %1 did not copy RR73 after %2 sends; QSO is logged, moving on")
+                      .arg(hisCall).arg(m_rr73CapCount - 1));
+        update_autoseq_status(tr("%1 did not copy RR73, moving on").arg(hisCall));
+        m_rr73GaveUp.insert(capBase, m_jtdxtime->currentMSecsSinceEpoch2());
+        passive_apply_cooldown(hisCall, m_config.cooldownIgnored());
+        m_qsoHistory.reset_count(hisCall);
+        clearDX(" cleared, RR73 not copied");
+        hisCall = m_hisCall;
+        grid = m_hisGrid;
+        m_status = QsoHistory::NONE;
+        m_rr73CapCall.clear();
+        m_rr73CapCount = 0;
+      }
     } else if (!hisCall.isEmpty() && m_status >= QsoHistory::RREPORT) {
       m_callCapCall.clear();
       m_callCapCount = 0;
+      m_rr73CapCall.clear();
+      m_rr73CapCount = 0;
     }
     if(m_config.write_decoded_debug()) {
       QString StrDirection = "";
@@ -5019,8 +5129,10 @@ void MainWindow::process_Auto()
         if (now >= it.value()) expired << it.key();
       }
       for (QString const& k : expired) {
+        // Keep the strike count (see passive_apply_cooldown): clearing it
+        // here meant every cooldown was the first one, so VE2QE was called
+        // again every 4-5 minutes while it ignored us.
         m_passiveCooldown.remove(k);
-        m_passiveCooldownStrikes.remove(k);
       }
       if (!expired.isEmpty()) passive_save_cooldowns();
     }
@@ -5028,6 +5140,7 @@ void MainWindow::process_Auto()
     // candidate; we apply our extra filters (cooldown, region, busy, retry
     // fatigue) and loop with a skip-set if rejected. Up to 8 attempts to
     // bound worst-case CPU; in practice 1-2 iterations is typical.
+    if (m_passiveMode) passive_refresh_award_needs();
     QSet<QString> tried_skip;
     QStringList rejected_log;  // for status-bar idle-reason summary
     int best_score = -999;
@@ -5062,6 +5175,14 @@ void MainWindow::process_Auto()
           rejected_log << QString("%1:cooldown").arg(try_call);
           continue;
         }
+        // Contest CQs expect a contest exchange (RTTY Roundup, Field Day,
+        // VHF tests, WW Digi) that JTDX cannot send, so the QSO would never
+        // complete. Leave them alone rather than burn calls on them.
+        if (AwardNeeds::is_contest_tag(m_cqTag.value(base))) {
+          tried_skip.insert(try_call);
+          rejected_log << QString("%1:contest-exchange").arg(try_call);
+          continue;
+        }
         // Hard skip: stations already worked on this band+mode are struck
         // through in band activity and aren't candidates for QSO. Skip
         // unconditionally — the user's expectation matches the visual
@@ -5090,6 +5211,10 @@ void MainWindow::process_Auto()
         // Record for the candidate panel (visualize the ranking).
         note_passive_candidate(try_call, try_prio, sc, continent, cn);
         m_passiveCandidates[base].why = PassiveGoal::explain(m_passiveGoal, feat).join(", ");
+        if (!feat.award_need.isEmpty() && !m_awardLogged.contains(base)) {
+          m_awardLogged.insert(base);
+          writeToALLTXT(QString("Award: %1 needed for %2, top priority").arg(try_call).arg(feat.award_need));
+        }
         if (sc > best_score) {
           best_score = sc;
           best_call = try_call;
@@ -5558,6 +5683,8 @@ void MainWindow::readFromStdout()                             //readFromStdout
       // we want the latest signal data available to whatever runs next.
       if (!deCall.isEmpty()) {
         bool isCq = decodedtextmsg.startsWith("CQ ") || decodedtextmsg.contains(" CQ ");
+        if (isCq) m_cqTag.insert(Radio::base_callsign(deCall),
+                                 AwardNeeds::cq_tag(decodedtextmsg.mid(qMax(0, decodedtextmsg.indexOf("CQ ")))));
         m_stationTracker.note_decode(deCall,
                                      decodedtext.call(),  // first call in msg = target
                                      m_baseCall,
@@ -5601,7 +5728,11 @@ void MainWindow::readFromStdout()                             //readFromStdout
           m_passiveCooldown.contains(Radio::base_callsign(deCall)) &&
           (m_hisCall.isEmpty() || Radio::base_callsign(deCall) != Radio::base_callsign(m_hisCall))) {
         bool inActiveReplyQSO = !m_hisCall.isEmpty() && m_status >= QsoHistory::RREPORT && m_status < QsoHistory::FIN;
-        if (!inActiveReplyQSO) {
+        // A station we already logged that just never copied our RR73 keeps
+        // "calling us" with its R+report; don't let that pull us back.
+        bool rr73Done = m_jtdxtime->currentMSecsSinceEpoch2()
+                        - m_rr73GaveUp.value(Radio::base_callsign(deCall), -3600000LL) < 15 * 60000LL;
+        if (!inActiveReplyQSO && !rr73Done) {
           m_passiveCooldown.remove(Radio::base_callsign(deCall));
           if(m_config.write_decoded_debug())
             writeToALLTXT("Cooldown breakthrough: " + deCall + " is calling us! Removing from cooldown and switching");
@@ -5618,7 +5749,9 @@ void MainWindow::readFromStdout()                             //readFromStdout
           m_processAuto_done = false;  // allow process_Auto to run for the new call
         } else {
           if(m_config.write_decoded_debug())
-            writeToALLTXT("Cooldown breakthrough blocked: " + deCall + " calling us but in active QSO with " + m_hisCall);
+            writeToALLTXT(rr73Done && !inActiveReplyQSO
+                          ? "Cooldown breakthrough skipped: " + deCall + " already logged, it did not copy our RR73"
+                          : "Cooldown breakthrough blocked: " + deCall + " calling us but in active QSO with " + m_hisCall);
         }
       }
       if (!m_hisCall.isEmpty() && !deCall.isEmpty() && Radio::base_callsign (m_hisCall) == Radio::base_callsign (deCall)) ui->RxFreqSpinBox->setValue (decodedtext.frequencyOffset());
