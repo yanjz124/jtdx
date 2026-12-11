@@ -4894,6 +4894,27 @@ void MainWindow::process_Auto()
         m_callCapCall.clear();
         m_callCapCount = 0;
       }
+    } else if (m_passiveMode && !m_houndMode && !hisCall.isEmpty() && m_status == QsoHistory::RRREPORT) {
+      // They keep sending R+report because they never copy our RR73. The
+      // QSO is already logged; resend a few times, then move on. The retry
+      // count cannot stop this either when they hop frequency every cycle
+      // (N1EZ alternated 1033/2033 Hz and got 8+ RR73s at 19:08-19:11Z).
+      QString capBase = Radio::base_callsign(hisCall);
+      if (capBase != m_callCapCall) { m_callCapCall = capBase; m_callCapCount = 0; }
+      if (++m_callCapCount > 4) {
+        writeToALLTXT(QString("Passive mode: %1 did not copy RR73 after %2 sends; QSO is logged, moving on")
+                      .arg(hisCall).arg(m_callCapCount - 1));
+        update_autoseq_status(tr("%1 did not copy RR73, moving on").arg(hisCall));
+        m_rr73GaveUp.insert(capBase, m_jtdxtime->currentMSecsSinceEpoch2());
+        passive_apply_cooldown(hisCall, m_config.cooldownIgnored());
+        m_qsoHistory.reset_count(hisCall);
+        clearDX(" cleared, RR73 not copied");
+        hisCall = m_hisCall;
+        grid = m_hisGrid;
+        m_status = QsoHistory::NONE;
+        m_callCapCall.clear();
+        m_callCapCount = 0;
+      }
     } else if (!hisCall.isEmpty() && m_status >= QsoHistory::RREPORT) {
       m_callCapCall.clear();
       m_callCapCount = 0;
@@ -5705,7 +5726,11 @@ void MainWindow::readFromStdout()                             //readFromStdout
           m_passiveCooldown.contains(Radio::base_callsign(deCall)) &&
           (m_hisCall.isEmpty() || Radio::base_callsign(deCall) != Radio::base_callsign(m_hisCall))) {
         bool inActiveReplyQSO = !m_hisCall.isEmpty() && m_status >= QsoHistory::RREPORT && m_status < QsoHistory::FIN;
-        if (!inActiveReplyQSO) {
+        // A station we already logged that just never copied our RR73 keeps
+        // "calling us" with its R+report; don't let that pull us back.
+        bool rr73Done = m_jtdxtime->currentMSecsSinceEpoch2()
+                        - m_rr73GaveUp.value(Radio::base_callsign(deCall), -3600000LL) < 15 * 60000LL;
+        if (!inActiveReplyQSO && !rr73Done) {
           m_passiveCooldown.remove(Radio::base_callsign(deCall));
           if(m_config.write_decoded_debug())
             writeToALLTXT("Cooldown breakthrough: " + deCall + " is calling us! Removing from cooldown and switching");
