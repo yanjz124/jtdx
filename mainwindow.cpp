@@ -4150,7 +4150,13 @@ void MainWindow::auto_band_tick()
   qint64 tr_ms = qint64(m_TRperiod * 1000.);
   // Mid-QSO we transmit at least every other cycle, so a recent TX means
   // a contact may still be open (waiting for RR73/73 or a retry).
-  bool busy = m_transmitting || m_tune || now - qint64(m_mslastTX) < 3 * tr_ms;
+  // But passive mode calls someone nearly every cycle, so "transmitted
+  // recently" alone kept the planner on a dead band for hours (stuck on 40m
+  // from 11:24 to 14:45Z while nobody answered). Only hold the band once
+  // the other station has answered us (report stage or later).
+  bool qsoOpen = !m_hisCall.isEmpty() && m_status >= QsoHistory::RREPORT && m_status < QsoHistory::FIN
+                 && now - qint64(m_mslastTX) < 3 * tr_ms;
+  bool busy = m_transmitting || m_tune || qsoOpen;
   QString why;
   QString target = BandPlanner::decide_hop(m_currentBand, scores, (now - m_bandArrivedMs) / 60000.,
                                            busy, m_bandObserved.value(m_currentBand), {}, &why);
