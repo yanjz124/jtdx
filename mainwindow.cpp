@@ -4184,11 +4184,17 @@ void MainWindow::passive_apply_cooldown(QString const& call, int duration_minute
   if (base.isEmpty()) return;
   // Exponential backoff: each consecutive cooldown for this station
   // multiplies the duration by 1.5 (capped at 30 min).
+  // Strikes outlive the cooldown itself, so a station that keeps ignoring
+  // us waits longer each time; they are forgotten after two quiet hours.
+  qint64 nowMs = m_jtdxtime->currentMSecsSinceEpoch2();
+  if (nowMs - m_passiveStrikeMs.value(base, nowMs) > 2 * 3600 * 1000LL)
+    m_passiveCooldownStrikes.remove(base);
   int strikes = m_passiveCooldownStrikes.value(base, 0);
   double mul = qPow(1.5, double(strikes));
   int minutes = qBound(1, int(duration_minutes_base * mul), 30);
-  m_passiveCooldown.insert(base, m_jtdxtime->currentMSecsSinceEpoch2() + qint64(minutes) * 60000);
+  m_passiveCooldown.insert(base, nowMs + qint64(minutes) * 60000);
   m_passiveCooldownStrikes.insert(base, strikes + 1);
+  m_passiveStrikeMs.insert(base, nowMs);
   passive_save_cooldowns();
 }
 
@@ -5100,8 +5106,10 @@ void MainWindow::process_Auto()
         if (now >= it.value()) expired << it.key();
       }
       for (QString const& k : expired) {
+        // Keep the strike count (see passive_apply_cooldown): clearing it
+        // here meant every cooldown was the first one, so VE2QE was called
+        // again every 4-5 minutes while it ignored us.
         m_passiveCooldown.remove(k);
-        m_passiveCooldownStrikes.remove(k);
       }
       if (!expired.isEmpty()) passive_save_cooldowns();
     }
