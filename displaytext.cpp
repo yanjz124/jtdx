@@ -19,8 +19,10 @@ DisplayText::DisplayText(QWidget *parent) :
     viewport ()->setCursor (Qt::ArrowCursor);
     setWordWrapMode (QTextOption::NoWrap);
     setStyleSheet ("");
-    // max lines to limit heap usage
-    document ()->setMaximumBlockCount (10000);
+    // max lines to limit heap usage. 3000 lines is about three hours of a
+    // busy daytime band (~1000 decodes/hour); at 10000 an unattended
+    // station grew ~6.5 MB/h for most of a day before the cap was reached.
+    document ()->setMaximumBlockCount (3000);
 }
 
 void DisplayText::setConfiguration(Configuration const * config)
