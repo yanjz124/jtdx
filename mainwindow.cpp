@@ -4154,8 +4154,10 @@ void MainWindow::auto_band_tick()
   // recently" alone kept the planner on a dead band for hours (stuck on 40m
   // from 11:24 to 14:45Z while nobody answered). Only hold the band once
   // the other station has answered us (report stage or later).
+  // SREPORT sorts after RREPORT but only means we sent a report (passive mode
+  // answers a CQ with one straight away), so it does not count.
   bool qsoOpen = !m_hisCall.isEmpty() && m_status >= QsoHistory::RREPORT && m_status < QsoHistory::FIN
-                 && now - qint64(m_mslastTX) < 3 * tr_ms;
+                 && m_status != QsoHistory::SREPORT && now - qint64(m_mslastTX) < 3 * tr_ms;
   bool busy = m_transmitting || m_tune || qsoOpen;
   QString why;
   QString target = BandPlanner::decide_hop(m_currentBand, scores, (now - m_bandArrivedMs) / 60000.,
