@@ -384,6 +384,72 @@ static void test_band_planner ()
     CHECK (s2.value (0).observed < 0.25);
   }
 
+  // Answer rate: our calls and the cycles with a message to us, decayed.
+  {
+    qint64 t0 = 1797000000000LL;
+    Observed o;
+    for (int i = 0; i < 10; ++i) note_call (o, t0);
+    CHECK (answer_rate (o, t0) < 0.);                     // too few calls to say
+    for (int i = 0; i < 40; ++i) note_call (o, t0);
+    CHECK (o.unanswered == 50);
+    for (int i = 0; i < 5; ++i) note_reply (o, t0);
+    CHECK (o.unanswered == 0);
+    CHECK (std::fabs (answer_rate (o, t0) - 0.1) < 1e-9);
+    double c = 0.;
+    CHECK (std::fabs (answer_rate (o, t0 + 3600000, &c) - 0.1) < 1e-9);  // rate kept...
+    CHECK (std::fabs (c - 25.) < 1e-6);                                  // ...counts halved
+    CHECK (answer_rate (o, t0 + 121 * 60000) < 0.);       // stale after two hours
+  }
+
+  // 2026-12-11 22Z-04Z: 40 m was busy (16 decodes/cycle) and never answered.
+  {
+    BandScore b40; b40.band = "40m"; b40.score = 0.68; b40.decodes = 16.; b40.answer = 0.;
+    BandScore b30; b30.band = "30m"; b30.score = 0.50;
+    BandScore b20; b20.band = "20m"; b20.score = 0.45; b20.decodes = 1.;   // dead
+    QList<BandScore> ev {b40, b30, b20};
+    Observed here; here.cycles = 50; here.avg_decodes = 16.; here.unanswered = 95;
+    CHECK (decide_hop ("40m", ev, 60, false, here, pol, &why) == "30m");  // deaf: leave, skip dead 20 m
+    CHECK (why.contains ("does not answer"));
+    Observed patient = here; patient.unanswered = 50;
+    CHECK (decide_hop ("40m", ev, 60, false, patient, pol, &why).isEmpty ());  // not deaf yet
+    CHECK (decide_hop ("40m", ev, 60, true, here, pol, &why).isEmpty ());      // never mid-QSO
+    ev[1].answer = 0.; ev[1].decodes = 6.;                                     // 30 m deaf too
+    CHECK (decide_hop ("40m", ev, 60, false, here, pol, &why).isEmpty ());
+    CHECK (why.contains ("every other band"));
+
+    // From a dead band, a busy band is worth a try even if it did not answer.
+    QList<BandScore> from30 {b40, b30};
+    from30[1].decodes = 0.2;
+    Observed dead30; dead30.cycles = 10; dead30.avg_decodes = 0.2;
+    CHECK (decide_hop ("30m", from30, 7, false, dead30, pol, &why) == "40m");
+
+    // A quieter band that answers is not "worse" than a busy one that does not.
+    BandScore q40 = b40; q40.score = 0.55; q40.answer = 0.02;
+    BandScore q20; q20.band = "20m"; q20.score = 0.80; q20.decodes = 8.; q20.answer = 0.12;
+    Observed busy40; busy40.cycles = 50; busy40.avg_decodes = 16.;
+    CHECK (decide_hop ("40m", {q40, q20}, 30, false, busy40, pol, &why) == "20m");
+    q20.answer = 0.;                                                           // ...but a deaf one is
+    CHECK (decide_hop ("40m", {q40, q20}, 30, false, busy40, pol, &why).isEmpty ());
+  }
+
+  // Scores: equally busy bands rank by how often they answer.
+  {
+    QDateTime t = QDateTime::fromString ("2026-12-12T23:00:00Z", Qt::ISODate);
+    qint64 now = t.toMSecsSinceEpoch ();
+    Solar sun; sun.valid = true; sun.sfi = 110.; sun.kp = 1.;
+    Observed answering; answering.cycles = 40; answering.avg_decodes = 12.; answering.last_ms = now - 60000;
+    for (int i = 0; i < 50; ++i) note_call (answering, now - 60000);
+    for (int i = 0; i < 6; ++i) note_reply (answering, now - 60000);
+    Observed silent = answering; silent.replies = 0.;
+    QHash<QString, Observed> a; a.insert ("40m", answering);
+    QHash<QString, Observed> d; d.insert ("40m", silent);
+    auto sa = score_bands ({"40m"}, "FM18", t, sun, a);
+    auto sd = score_bands ({"40m"}, "FM18", t, sun, d);
+    CHECK (sa.value (0).score > sd.value (0).score + 0.2);
+    CHECK (sa.value (0).reason.contains ("% of calls answered"));
+    CHECK (sd.value (0).answer == 0.);
+  }
+
   // NOAA parsers (formats as served in December 2026, plus the older Kp array form).
   double sfi = 0, kp = -1;
   CHECK (parse_f107 (R"([{"time_tag":"2026-12-08T17:00:00","frequency":2800,"flux":121.0},

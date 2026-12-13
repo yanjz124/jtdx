@@ -140,6 +140,8 @@ public slots:
   void setup_passive_menus();
   bool band_combo_entry(QString const& band, int& index, Frequency& f) const;
   void note_band_cycle(int decodes);
+  void note_band_call();
+  bool listen_slot(qint64 ms);
   void auto_band_tick();
   void refresh_audio_output_device();
   void passive_apply_cooldown(QString const& call, int duration_minutes_base);
@@ -677,6 +679,11 @@ private:
   SolarFeed * m_solarFeed = nullptr;
   QHash<QString, BandPlanner::Observed> m_bandObserved;  // per band, this session
   qint64 m_bandArrivedMs = 0;        // when we arrived on m_currentBand
+  bool m_cycleToMe = false;          // this RX cycle had a message to us
+  // Passive mode calls nearly every cycle, so it never hears stations that
+  // transmit in its own TX period. Now and then it skips one call to listen.
+  int m_callsSinceListen = 0;
+  qint64 m_listenSlot = -1;          // TX slot we are sitting out
   QSet<QString> m_queueLogged;      // candidate queue as last written to ALL.TXT
   QString m_queueLoggedBand;
   QString m_triesLoggedCall;

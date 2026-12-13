@@ -6,6 +6,9 @@
 //     drives day/night/greyline behavior of each band.
 //   * Solar flux (10.7 cm SFI) and planetary Kp from NOAA SWPC.
 //   * What JTDX actually decoded on each band on recent visits.
+//   * How often stations answered our calls there. A band can be full of
+//     strong signals and still never answer a 5 W station (40 m in the
+//     evening: about 650 calls and no reply from 22 to 04Z on 2026-12-11).
 //
 // Pure logic with no GUI or network dependency so it can be unit tested.
 // The prediction is a rule-of-thumb model, not a propagation engine; the
@@ -35,13 +38,29 @@ namespace BandPlanner
     int cycles = 0;           // RX cycles observed (lifetime this session)
     int qsos = 0;             // QSOs logged on this band this session
     qint64 last_ms = 0;       // last time a cycle was observed here
+    // Our calls and the RX cycles with a message to us, both decayed with a
+    // one hour half-life so the answer rate follows the band as it changes.
+    double calls = 0.;
+    double replies = 0.;
+    qint64 calls_ms = 0;      // when calls/replies were last updated
+    int unanswered = 0;       // calls in a row with no reply since arriving here
   };
+
+  // Record one of our transmissions, or an RX cycle in which someone sent
+  // us a message, on the band `o` describes.
+  void note_call (Observed & o, qint64 now_ms);
+  void note_reply (Observed & o, qint64 now_ms);
+
+  // Fraction of our calls answered here, or -1 when there are too few
+  // recent calls to say. `calls` receives the decayed call count.
+  double answer_rate (Observed const& o, qint64 now_ms, double * calls = nullptr);
 
   struct BandScore {
     QString band;
     double predicted = 0.;  // 0..1 from sun/solar model
     double observed = -1.;  // 0..1 from recent decodes, -1 if no fresh data
     double decodes = -1.;   // average decodes/cycle behind "observed", -1 if none
+    double answer = -1.;    // fraction of our calls answered here, -1 if unknown
     double score = 0.;      // blended 0..1
     QString reason;
   };
@@ -71,6 +90,8 @@ namespace BandPlanner
     int dead_band_min = 6;         // ...unless it is dead for this long
     double dead_decodes = 2.;      // "dead" = fewer decodes per cycle than this
     double switch_margin = 0.15;   // best must beat current by this much
+    int deaf_calls = 90;           // this many calls in a row with no reply
+                                   // (about 45 min) make a band "deaf"
   };
 
   // Returns the band to switch to, or an empty string to stay.

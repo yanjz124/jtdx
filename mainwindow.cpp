@@ -3689,6 +3689,7 @@ void MainWindow::decode()                                       //decode()
   }
 //  printf("%s(%0.1f) Timing decode start: %d\n",m_jtdxtime->currentDateTimeUtc2().toString("hh:mm:ss.zzz").toStdString().c_str(),m_jtdxtime->GetOffset(),dec_data.params.nstophint);
   m_nDecodes = 0;
+  m_cycleToMe = false;
   m_reply_me = false;
   m_reply_other = false;
   m_reply_CQ73 = false;
@@ -3935,6 +3936,7 @@ void MainWindow::switch_passive_band(QString const& band)
   }
   m_currentBand = band;
   m_bandArrivedMs = m_jtdxtime->currentMSecsSinceEpoch2();
+  m_bandObserved[band].unanswered = 0;
   if (m_passiveMode) update_candidate_panel();
 }
 
@@ -4070,10 +4072,40 @@ bool MainWindow::band_combo_entry(QString const& band, int& index, Frequency& f)
   return true;
 }
 
+void MainWindow::note_band_call()
+{
+  if (m_currentBand.isEmpty()) return;
+  BandPlanner::note_call(m_bandObserved[m_currentBand], m_jtdxtime->currentMSecsSinceEpoch2());
+  if (m_passiveMode) ++m_callsSinceListen;
+}
+
+bool MainWindow::listen_slot(qint64 ms)
+{
+  // Two days of logs (2026-12-11/12) had every call in the second FT8
+  // period: a station that transmits every second period never decodes the
+  // stations calling CQ in it, so half the band never became a candidate.
+  // Every 8 calls, sit out one slot between answers and listen there; TX
+  // slot sync then follows a candidate found in that period.
+  qint64 slot = ms / qint64(m_TRperiod * 1000.);
+  if (slot == m_listenSlot) return true;
+  if (!m_passiveMode || m_callsSinceListen < 8) return false;
+  // Never sit out a reply: someone called us, or a QSO is under way.
+  bool answered = m_cycleToMe || (!m_hisCall.isEmpty() && (m_status == QsoHistory::RCALL
+                  || (m_status >= QsoHistory::RREPORT && m_status < QsoHistory::FIN
+                      && m_status != QsoHistory::SREPORT)));
+  if (answered) return false;
+  m_listenSlot = slot;
+  m_callsSinceListen = 0;
+  writeToALLTXT(QString("Passive mode: skipping one call to listen in our own TX period (%1)")
+                .arg(m_txFirst ? ":00/:30" : ":15/:45"));
+  return true;
+}
+
 void MainWindow::note_band_cycle(int decodes)
 {
   if (m_currentBand.isEmpty() || !m_monitoring) return;
   qint64 now = m_jtdxtime->currentMSecsSinceEpoch2();
+  if (m_cycleToMe) BandPlanner::note_reply(m_bandObserved[m_currentBand], now);
   qint64 tr_ms = qint64(m_TRperiod * 1000.);
   // Skip cycles that overlap our own TX (no RX audio) and the partial
   // cycle right after a band change.
@@ -5674,6 +5706,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
       auto decodedtextmsg = decodedtext.message();
       bool mycallinmsg = false;
       if (!m_baseCall.isEmpty () && Radio::base_callsign (decodedtext.call()) == m_baseCall) mycallinmsg = true;
+      if (mycallinmsg && !decodedtext.isDebug()) m_cycleToMe = true;
 
       // extract de
       QString deCall="";
@@ -6169,6 +6202,9 @@ void MainWindow::guiUpdate()
     // not where the message would be sent.
     if (m_atuQsyActive && m_bTxTime && !m_tune) m_bTxTime = false;
 
+    // Passive mode: now and then sit out a call to hear our own TX period.
+    if (m_bTxTime && !m_tune && g_iptt == 0 && !m_transmitting && listen_slot(ms)) m_bTxTime = false;
+
     // FCC Part 97 guard: license privileges always (when a class is set);
     // automatic-control rules (97.221) whenever passive mode is driving TX.
     if (m_bTxTime || m_tune) {
@@ -6448,6 +6484,7 @@ void MainWindow::guiUpdate()
     if (m_autoseq && (m_QSOProgress == CALLING || m_ntx == 6) && !m_hisCall.isEmpty()) clearDXfields(" field cleared, CQ message triggered by AutoSeq");
     if (m_houndMode && (m_QSOProgress == REPLYING || m_ntx == 1)) m_lastCallingFreq = ui->TxFreqSpinBox->value ();
     if(m_curMsgTx!=m_msgSent0) m_msgSent0=m_curMsgTx;
+    if(!m_tune && !haltedEmpty && m_mode.startsWith("FT")) note_band_call();
     if(!m_tune && !haltedEmpty) {
       QFile f {m_dataDir.absoluteFilePath (m_jtdxtime->currentDateTimeUtc2().toString("yyyyMM_")+"ALL.TXT")};
       if (f.open(QIODevice::WriteOnly | QIODevice::Text | QIODevice::Append)) {

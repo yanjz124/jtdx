@@ -132,6 +132,48 @@ double predicted_openness (QString const& band, double elev, int month, double l
   return clamp01 (v);
 }
 
+namespace
+{
+  double const kCallHalfLifeMin = 60.;
+  double const kMinCalls = 20.;      // fewer recent calls than this: rate unknown
+  double const kGoodRate = 0.10;     // 1 reply cycle per 10 calls is a good band
+  double const kDeafRate = 0.01;     // under 1 in 100 counts as not answering
+
+  void decay_calls (Observed & o, qint64 now_ms)
+  {
+    if (o.calls_ms > 0 && now_ms > o.calls_ms) {
+      double f = std::pow (0.5, (now_ms - o.calls_ms) / 60000. / kCallHalfLifeMin);
+      o.calls *= f;
+      o.replies *= f;
+    }
+    o.calls_ms = now_ms;
+  }
+}
+
+void note_call (Observed & o, qint64 now_ms)
+{
+  decay_calls (o, now_ms);
+  o.calls += 1.;
+  ++o.unanswered;
+}
+
+void note_reply (Observed & o, qint64 now_ms)
+{
+  decay_calls (o, now_ms);
+  o.replies += 1.;
+  o.unanswered = 0;
+}
+
+double answer_rate (Observed const& o, qint64 now_ms, double * calls)
+{
+  if (o.calls_ms <= 0 || (now_ms - o.calls_ms) / 60000. > 120.) return -1.;
+  Observed c = o;
+  decay_calls (c, now_ms);
+  if (calls) *calls = c.calls;
+  if (c.calls < kMinCalls) return -1.;
+  return clamp01 (c.replies / c.calls);
+}
+
 double observed_activity (Observed const& o, qint64 now_ms)
 {
   if (o.cycles < 4 || o.last_ms <= 0) return -1.;
@@ -169,15 +211,22 @@ QList<BandScore> score_bands (QList<QString> const& bands, QString const& grid,
     s.predicted = predicted_openness (b, elev, month, lat, solar, &why);
     Observed o = observed.value (b);
     s.observed = observed_activity (o, now);
+    s.answer = answer_rate (o, now);
     if (s.observed >= 0.) {
       s.decodes = o.avg_decodes;
       s.observed = clamp01 (o.avg_decodes / ref);
+      // Half of what we measured is how busy the band is, half is whether
+      // anyone there answers us. Busy but deaf scores like half busy.
+      if (s.answer >= 0.)
+        s.observed = 0.5 * s.observed + 0.5 * clamp01 (s.answer / kGoodRate);
       // Fresh data wins more weight the newer it is.
       double age_min = (now - o.last_ms) / 60000.;
       double w = age_min < 30. ? 0.7 : 0.4;
       s.score = (1. - w) * s.predicted + w * s.observed;
       s.reason = QString ("%1; heard %2 decodes/cycle %3 min ago")
         .arg (why).arg (o.avg_decodes, 0, 'f', 1).arg (qRound (age_min));
+      if (s.answer >= 0.)
+        s.reason += QString ("; %1% of calls answered").arg (100. * s.answer, 0, 'f', 0);
     } else {
       s.score = s.predicted;
       s.reason = why;
@@ -195,35 +244,58 @@ QString decide_hop (QString const& current, QList<BandScore> const& scores,
   if (busy) { say ("QSO in progress"); return {}; }
   if (scores.isEmpty ()) { say ("no bands selected"); return {}; }
 
-  // A band we measured in the last two hours as no busier than this one is
-  // not worth a hop, whatever the time-of-day prediction says. Without this
-  // the planner rotated between dead bands all night.
   bool measured_here = here.cycles >= 4;
+  bool dead = measured_here && here.avg_decodes < policy.dead_decodes;
+  // Busy but nobody answers: on 2026-12-11 40 m held 16 decodes/cycle and
+  // took about 650 calls without a single reply over six hours.
+  bool deaf = !dead && here.unanswered >= policy.deaf_calls;
+  BandScore const* cur = nullptr;
+  for (auto const& s : scores) if (s.band == current) cur = &s;
+  double here_rate = cur ? cur->answer : -1.;
+
+  // A band we measured in the last two hours as worse than this one is not
+  // worth a hop, whatever the time-of-day prediction says. Without this the
+  // planner rotated between dead bands all night.
   auto known_worse = [&] (BandScore const& s) {
-    return measured_here && s.band != current && s.decodes >= 0.
-        && s.decodes <= here.avg_decodes;
+    if (s.band == current) return false;
+    bool s_dead = s.decodes >= 0. && s.decodes < policy.dead_decodes;
+    bool s_deaf = s.answer >= 0. && s.answer < kDeafRate;
+    // From a dead band, anything busier is worth a try, deaf or not.
+    if (dead) return s.decodes >= 0. && s.decodes <= here.avg_decodes;
+    if (deaf) return s_dead || s_deaf;
+    if (s_deaf) return true;
+    bool answers_better = s.answer >= 0. && here_rate >= 0. && s.answer > here_rate;
+    return measured_here && s.decodes >= 0. && s.decodes <= here.avg_decodes && !answers_better;
   };
   BandScore const* best = nullptr;
-  BandScore const* cur = nullptr;
   BandScore const* skipped = nullptr;
   for (auto const& s : scores) {
-    if (s.band == current) cur = &s;
+    // A deaf band is not a choice while anything else is.
+    if (deaf && s.band == current) continue;
     if (known_worse (s)) {
       if (!skipped || s.score > skipped->score) skipped = &s;
       continue;
     }
     if (!best || s.score > best->score) best = &s;
   }
+  if (deaf && !best) {
+    say (QString ("%1 does not answer, but every other band is dead or does not answer either").arg (current));
+    return {};
+  }
+  if (deaf) {
+    say (QString ("%1 does not answer (%2 calls without a reply); %3 looks better: %4")
+         .arg (current).arg (here.unanswered).arg (best->band).arg (best->reason));
+    return best->band;
+  }
   if (!best || best->band == current) {
     if (skipped && (!cur || skipped->score > cur->score))
-      say (QString ("%1 was no busier (%2 decodes/cycle) when last heard")
+      say (QString ("%1 was no better (%2 decodes/cycle) when last heard")
            .arg (skipped->band).arg (skipped->decodes, 0, 'f', 1));
     else
       say ("current band is the best choice");
     return {};
   }
 
-  bool dead = here.cycles >= 4 && here.avg_decodes < policy.dead_decodes;
   if (dead && minutes_here >= policy.dead_band_min) {
     say (QString ("%1 is dead (%2 decodes/cycle); %3 looks better: %4")
          .arg (current).arg (here.avg_decodes, 0, 'f', 1).arg (best->band).arg (best->reason));
