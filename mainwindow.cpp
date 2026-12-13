@@ -3925,6 +3925,9 @@ int MainWindow::passive_retry_budget(QString const& call, int prio, QString cons
   auto f = passive_features(call, prio, grid, continent);
   int base = m_config.nAnswerCQCounter();
   int fresh = passive_fresh_waiting(Radio::base_callsign(call));
+  // Hysteresis: once on, stay on while anyone at all is waiting, so the
+  // mode does not flip every minute as stations come and go.
+  if (m_paceLoggedOn && fresh == 1) fresh = 2;
   int full = PassiveGoal::retry_budget(m_passiveGoal, f, base);
   int paced = PassiveGoal::retry_budget(m_passiveGoal, f, base, fresh);
   m_paceActive = paced < full;
@@ -3932,7 +3935,7 @@ int MainWindow::passive_retry_budget(QString const& call, int prio, QString cons
   if (on != m_paceLoggedOn) {
     m_paceLoggedOn = on;
     writeToALLTXT(on ? QString("Passive mode: fast pace on, %1 other stations waiting: fewer calls per station").arg(fresh)
-                     : QString("Passive mode: fast pace off, %1 other station(s) waiting").arg(fresh));
+                     : QString("Passive mode: fast pace off, no other station waiting"));
   }
   return paced;
 }
