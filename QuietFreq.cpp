@@ -21,7 +21,10 @@ Pick pick (QList<Heard> const& heard, bool tx_first, qint64 now_ms, int current_
     all << h.hz;
     if (h.first == tx_first) ours << h.hz;
   }
-  QList<int> occ = ours.size () >= 3 ? ours : all;
+  // We transmit in nearly every one of our periods, so we rarely hear it:
+  // a handful of signals from listen cycles says little. Below kMinOurs,
+  // judge by everything heard; busy spots tend to be busy in both periods.
+  QList<int> occ = ours.size () >= kMinOurs ? ours : all;
   Pick p;
   p.used = occ.size ();
   occ << avoid;

@@ -29,6 +29,7 @@ namespace QuietFreq
   int const kWidth = 50;  // FT8 signal width, Hz
   int const kClear = 50;  // gap that counts as clear
   int const kCap = 250;   // more space than this is no better
+  int const kMinOurs = 10; // signals from our own period needed to trust them alone
 
   // Clear space between a signal at `hz` and the nearest one in `occupied`.
   int gap_at (QList<int> const& occupied, int hz);

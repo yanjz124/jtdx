@@ -626,7 +626,7 @@ static void test_quiet_freq ()
   // Signals in the other period do not collide with us.
   QList<Heard> other;
   for (int i = 0; i < 5; ++i) other << at (1000 + i, false);
-  for (int hz : {500, 600, 2200}) other << at (hz, true);
+  for (int hz = 300; hz <= 2400; hz += 100) if (hz < 800 || hz > 1200) other << at (hz, true);
   p = pick (other, true, now, 1003);
   CHECK (p.kept && p.hz == 1003);
 
@@ -645,10 +645,12 @@ static void test_quiet_freq ()
   p = pick (old, true, now, 1500);
   CHECK (p.kept);
   // Between repeat calls: a neighbor 30 Hz away is tolerated, an overlap is not.
-  QList<Heard> near {at (1030 + kWidth, true), at (1200, true), at (1300, true)};
+  QList<Heard> near {at (1030 + kWidth, true)};
+  for (int hz = 1200; hz <= 2400; hz += 120) near << at (hz, true);
   CHECK (pick (near, true, now, 1000, {}, 300, 2500, 300000, 0).kept);
   CHECK (!pick (near, true, now, 1000).kept);         // a new call wants real space
-  QList<Heard> onTop {at (1020, true), at (1200, true), at (1300, true)};
+  QList<Heard> onTop {at (1020, true)};
+  for (int hz = 1200; hz <= 2400; hz += 120) onTop << at (hz, true);
   p = pick (onTop, true, now, 1000, {}, 300, 2500, 300000, 0);
   CHECK (!p.kept && p.gap >= kClear);
   p = pick ({}, true, now, 2490);
