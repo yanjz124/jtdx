@@ -250,6 +250,7 @@ set (wsjtx_CXXSRCS
   FccCompliance.cpp
   PassiveGoal.cpp
   AwardNeeds.cpp
+  AwardSpotter.cpp
   PowerMonitor.cpp
   BandPlanner.cpp
   SolarFeed.cpp
@@ -1635,6 +1636,7 @@ if (JTDX_BUILD_LOGIC_TESTS)
     FccCompliance.cpp
     PassiveGoal.cpp
     AwardNeeds.cpp
+  AwardSpotter.cpp
     PowerMonitor.cpp
     BandPlanner.cpp
     StationTracker.cpp

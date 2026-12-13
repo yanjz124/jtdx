@@ -41,6 +41,7 @@
 #include "StationTracker.h"
 #include "PassiveGoal.h"
 #include "AwardNeeds.h"
+#include "AwardSpotter.h"
 #include "FccCompliance.h"
 #include "PowerMonitor.h"
 #include "BandPlanner.h"
@@ -134,6 +135,8 @@ public slots:
   // Passive-mode candidate selection helpers
   PassiveGoal::Features passive_features(QString const& call, int prio, QString const& grid, QString const& continent);
   int  passive_retry_budget(QString const& call, int prio, QString const& grid);
+  int  passive_fresh_waiting(QString const& except_base);
+  void passive_short_cooldown(QString const& call, int minutes);
   void switch_passive_band(QString const& band);
   void engage_tx_lock(QString const& reason);
   QString pending_tx_message() const;
@@ -641,13 +644,25 @@ private:
   AwardNeeds m_awardNeeds;                 // award_needs.json from tools/wavelog_needs_sync.py
   qint64 m_awardNeedsChecked = 0;          // last time the file was looked at (ms)
   QProcess * m_awardSync = nullptr;        // running wavelog_needs_sync.py, if any
+  // Award spotter: PSK Reporter polls for needed stations heard near us.
+  QProcess * m_awardSpotProc = nullptr;
+  qint64 m_awardSpotNextMs = 0;
+  qint64 m_awardSpotErrorLoggedMs = 0;
+  int m_awardSpotCursor = 0;
+  QList<AwardSpotter::Spot> m_awardSpots;  // fresh spots, all bands
+  QString m_awardSpotLogged;               // last spot set written to the log
+  QString m_awardHoldLogged;               // last "staying for" message
   qint64 m_awardSyncRun = 0;               // when the sync was last started (ms)
   QDateTime m_awardNeedsMtime;             // modification time of the loaded file
   QString m_activeContest;                 // contest announced in ALL.TXT, empty when none
   QHash<QString, QString> m_cqTag;         // base call -> word after CQ ("POTA", "TEST"), empty for plain CQ
   QSet<QString> m_awardLogged;             // award targets already announced in ALL.TXT
   void passive_refresh_award_needs ();
+  void award_spot_tick ();
   QHash<QString, PassiveCandidate> m_passiveCandidates;
+  // Fast pace: fewer calls per station while others are waiting.
+  bool m_paceActive = false;     // the last budget was cut by fast pace
+  bool m_paceLoggedOn = false;   // last logged state
   // Per-band snapshots of candidates + cooldowns. Switching bands saves the
   // active state and restores the target band's prior state. Keyed by band
   // name (e.g. "20m"). Decay still applies after restore — stations heard

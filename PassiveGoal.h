@@ -68,7 +68,11 @@ namespace PassiveGoal
   bool is_goal_target (Goal goal, Features const& f);
 
   // How many times to call before giving up, given the configured base.
-  int retry_budget (Goal goal, Features const& f, int base_retries);
+  // `fresh_waiting` is how many other stations are CQing now that we could
+  // call instead. With several waiting it pays to move on sooner: in
+  // December 2026 a first call was answered 5.7% of the time, a second
+  // 1.9%, a third to sixth about 0.8%. Award targets keep their patience.
+  int retry_budget (Goal goal, Features const& f, int base_retries, int fresh_waiting = 0);
 
   QString goal_name (Goal goal);
   QString goal_key (Goal goal);          // stable settings key

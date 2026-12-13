@@ -38,6 +38,21 @@ US_STATES = [
 # States that are DXCC entities of their own, as JTDX's cty.dat names them.
 STATE_ENTITIES = {"AK": ("Alaska", 6), "HI": ("Hawaii", 110)}
 
+# Where these states are on the grid, so the award spotter and JTDX also
+# recognize a mainland callsign operating from there. "countries" limits the
+# grid match to calls JTDX places in these entities (keeps out Chukotka in AP).
+STATE_GRIDS = {
+    "AK": {"grids": ["BP", "BO", "AP", "AO", "BQ", "AQ"],
+           "countries": ["United States", "Alaska"]},
+    "HI": {"grids": ["BL", "BK"], "countries": ["United States", "Hawaii"]},
+}
+
+# Optional, edited by hand next to the output file: more targets for any
+# award or contest, merged into the output as they are. Same keys as the
+# output: needed_entities [{entity, award, grids?, countries?}],
+# needed_calls [{call, award}], needed_grids [{grid, award}].
+EXTRA_FILE = "award_targets.json"
+
 # Confirmed by LoTW or a paper QSL card, as ARRL accepts for WAS.
 SQL = r"""
 SELECT DISTINCT CASE WHEN COL_DXCC = 6 THEN 'AK' WHEN COL_DXCC = 110 THEN 'HI' ELSE UPPER(COL_STATE) END
@@ -137,7 +152,8 @@ def main():
     try:
         cnf = confirmed_states(args.ssh_host)
         missing = [s for s in US_STATES if s not in cnf]
-        doc["needed_entities"] = [{"entity": STATE_ENTITIES[s][0], "award": "WAS"}
+        doc["needed_entities"] = [dict({"entity": STATE_ENTITIES[s][0], "award": "WAS"},
+                                       **STATE_GRIDS.get(s, {}))
                                   for s in missing if s in STATE_ENTITIES]
         doc["was_missing_states"] = missing
     except (subprocess.SubprocessError, OSError) as e:
@@ -150,13 +166,35 @@ def main():
         print(f"Contest calendar failed, keeping previous contests: {e}", file=sys.stderr)
         doc["contests"] = [c for c in previous.get("contests", []) if c.get("end", "") > doc["updated"]]
 
+    # Hand-made targets for other awards and contests.
+    extra_path = os.path.join(os.path.dirname(args.out), EXTRA_FILE)
+    try:
+        with open(extra_path, encoding="utf-8") as f:
+            extra = json.load(f)
+        for key in ("needed_entities", "needed_calls", "needed_grids"):
+            items = extra.get(key, [])
+            if isinstance(items, list):
+                doc.setdefault(key, []).extend(i for i in items if isinstance(i, dict))
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError) as e:
+        print(f"Ignoring {EXTRA_FILE}: {e}", file=sys.stderr)
+    for key in ("needed_entities", "needed_calls", "needed_grids"):
+        seen, unique = set(), []
+        for item in doc.get(key, []):
+            k = json.dumps(item, sort_keys=True)
+            if k not in seen:
+                seen.add(k)
+                unique.append(item)
+        doc[key] = unique
+
     os.makedirs(os.path.dirname(args.out), exist_ok=True)
     tmp = args.out + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(doc, f, indent=2)
     os.replace(tmp, args.out)
     print(f"WAS missing: {', '.join(doc['was_missing_states']) or 'none'}; "
-          f"JTDX targets: {', '.join(e['entity'] for e in doc['needed_entities']) or 'none'}; "
+          f"JTDX targets: {', '.join([e['entity'] for e in doc['needed_entities']] + [c['call'] for c in doc.get('needed_calls', []) if 'call' in c] + [g['grid'] for g in doc.get('needed_grids', []) if 'grid' in g]) or 'none'}; "
           f"digital contests ahead: {len(doc['contests'])}")
 
 

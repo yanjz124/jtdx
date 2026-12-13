@@ -145,25 +145,39 @@ int score (Goal goal, Features const& f)
   return s;
 }
 
-int retry_budget (Goal goal, Features const& f, int base_retries)
+namespace
+{
+  int unpaced_budget (Goal goal, Features const& f, int base)
+  {
+    if (goal == Goal::MaxQsoRate) {
+      // Cut losses fast; a station that has not answered in two tries rarely
+      // answers on the fourth, and there is usually someone else CQing.
+      return qMax (2, base - 1);
+    }
+    if (is_goal_target (goal, f)) {
+      // Worth waiting for, but stop short of camping on a frequency forever.
+      return qMin (base + 4, 12);
+    }
+    if (goal == Goal::Balanced) return base;
+    // Not what we're hunting: work it if it's quick, otherwise move on.
+    return qMax (2, base - 1);
+  }
+}
+
+int retry_budget (Goal goal, Features const& f, int base_retries, int fresh_waiting)
 {
   int base = qMax (1, base_retries);
   if (!f.award_need.isEmpty ()) {
     // Rare and wanted: stay longer than for an ordinary goal target.
     return qMin (base + 6, 12);
   }
-  if (goal == Goal::MaxQsoRate) {
-    // Cut losses fast; a station that has not answered in two tries rarely
-    // answers on the fourth, and there is usually someone else CQing.
-    return qMax (2, base - 1);
+  int b = unpaced_budget (goal, f, base);
+  // Fast pace: others are waiting, so spend calls where they pay best.
+  if (fresh_waiting >= 2) {
+    int cap = is_goal_target (goal, f) ? 4 : (fresh_waiting >= 4 ? 2 : 3);
+    b = qMin (b, cap);
   }
-  if (is_goal_target (goal, f)) {
-    // Worth waiting for, but stop short of camping on a frequency forever.
-    return qMin (base + 4, 12);
-  }
-  if (goal == Goal::Balanced) return base;
-  // Not what we're hunting: work it if it's quick, otherwise move on.
-  return qMax (2, base - 1);
+  return b;
 }
 
 QStringList explain (Goal goal, Features const& f)

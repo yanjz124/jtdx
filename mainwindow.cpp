@@ -3879,11 +3879,11 @@ PassiveGoal::Features MainWindow::passive_features(QString const& call, int prio
   m_logBook.matchCall(call, cn, b4, b4bm, dial, m_mode);
   f.new_call = !b4;
   if (cn.isEmpty()) m_logBook.getDXCC(call, cn);
-  f.award_need = m_awardNeeds.need_reason(cn);
   f.pota = AwardNeeds::is_pota_tag(m_cqTag.value(base));
 
   StationTracker::Behavior const& b = m_stationTracker.get(base);
   QString grid = grid_in.length() >= 4 ? grid_in : b.grid;
+  f.award_need = m_awardNeeds.need_for_station(cn, base, grid);
   static QRegularExpression const gridRe("^[A-R]{2}[0-9]{2}");
   if (grid.length() >= 4 && gridRe.match(grid).hasMatch() && !grid.startsWith("RR73")) {
     b4 = b4bm = true;
@@ -3922,8 +3922,45 @@ int MainWindow::passive_retry_budget(QString const& call, int prio, QString cons
   QString cn;
   m_logBook.getDXCC(call, cn);
   QString continent = cn.split(',').value(0).trimmed();
-  return PassiveGoal::retry_budget(m_passiveGoal, passive_features(call, prio, grid, continent),
-                                   m_config.nAnswerCQCounter());
+  auto f = passive_features(call, prio, grid, continent);
+  int base = m_config.nAnswerCQCounter();
+  int fresh = passive_fresh_waiting(Radio::base_callsign(call));
+  int full = PassiveGoal::retry_budget(m_passiveGoal, f, base);
+  int paced = PassiveGoal::retry_budget(m_passiveGoal, f, base, fresh);
+  m_paceActive = paced < full;
+  bool on = fresh >= 2;
+  if (on != m_paceLoggedOn) {
+    m_paceLoggedOn = on;
+    writeToALLTXT(on ? QString("Passive mode: fast pace on, %1 other stations waiting: fewer calls per station").arg(fresh)
+                     : QString("Passive mode: fast pace off, %1 other station(s) waiting").arg(fresh));
+  }
+  return paced;
+}
+
+int MainWindow::passive_fresh_waiting(QString const& except_base)
+{
+  // Stations CQing in the last 90 s that we could call right now.
+  qint64 now = m_jtdxtime->currentMSecsSinceEpoch2();
+  int n = 0;
+  for (auto const& c : m_passiveCandidates) {
+    QString base = Radio::base_callsign(c.call);
+    if (base == except_base || c.currently_calling || c.busy_with_other || c.worked_before_band_mode) continue;
+    if (c.last_heard_ms <= 0 || now - c.last_heard_ms > 90000) continue;
+    if (m_passiveCooldown.value(base, 0) > now) continue;
+    ++n;
+  }
+  return n;
+}
+
+void MainWindow::passive_short_cooldown(QString const& call, int minutes)
+{
+  // Fast pace moves on early by choice, not because the station ignored us,
+  // so no strike: it comes round again once the others have had a turn.
+  QString base = Radio::base_callsign(call);
+  if (base.isEmpty()) return;
+  qint64 until = m_jtdxtime->currentMSecsSinceEpoch2() + qint64(minutes) * 60000;
+  if (m_passiveCooldown.value(base, 0) < until) m_passiveCooldown.insert(base, until);
+  passive_save_cooldowns();
 }
 
 void MainWindow::switch_passive_band(QString const& band)
@@ -4191,6 +4228,31 @@ void MainWindow::auto_band_tick()
   bool qsoOpen = !m_hisCall.isEmpty() && m_status >= QsoHistory::RREPORT && m_status < QsoHistory::FIN
                  && m_status != QsoHistory::SREPORT && now - qint64(m_mslastTX) < 3 * tr_ms;
   bool busy = m_transmitting || m_tune || qsoOpen;
+
+  // A needed station is being heard near us: go to its band and stay while
+  // the spots are fresh. This runs before the normal planner, which would
+  // otherwise leave a quiet band the target is on.
+  AwardSpotter::Spot award = AwardSpotter::best(AwardSpotter::merge(m_awardSpots, {}, now));
+  if (!award.band.isEmpty() && (award.band == m_currentBand || combo.contains(award.band))) {
+    QString what = QString("%1 (%2) heard near you").arg(award.reason, award.call);
+    if (award.band == m_currentBand) {
+      QString hold = "Auto band: staying on " + m_currentBand + " for " + what;
+      if (hold != m_awardHoldLogged) { m_awardHoldLogged = hold; writeToALLTXT(hold); }
+      return;
+    }
+    if (busy) return;   // finish this QSO first
+    m_awardHoldLogged.clear();
+    m_autoBandWhy.clear();
+    QString msg = tr("Auto band: %1 -> %2 (Award: %3, %4 dB at %5)")
+                  .arg(m_currentBand, award.band, what).arg(award.snr).arg(award.receiver);
+    writeToALLTXT(msg);
+    update_autoseq_status(msg);
+    int idx = combo.value(award.band);
+    ui->bandComboBox->setCurrentIndex(idx);
+    on_bandComboBox_activated(idx);
+    return;
+  }
+  m_awardHoldLogged.clear();
   QString why;
   QString target = BandPlanner::decide_hop(m_currentBand, scores, (now - m_bandArrivedMs) / 60000.,
                                            busy, m_bandObserved.value(m_currentBand), {}, &why);
@@ -4322,6 +4384,69 @@ void MainWindow::passive_refresh_award_needs()
       writeToALLTXT(QString("Contest over: %1").arg(m_activeContest));
     m_activeContest = c.name;
   }
+  award_spot_tick();
+}
+
+void MainWindow::award_spot_tick()
+{
+  qint64 now = m_jtdxtime->currentMSecsSinceEpoch2();
+  m_awardSpots = AwardSpotter::merge(m_awardSpots, {}, now);
+  if (m_awardSpots.isEmpty() && !m_awardSpotLogged.isEmpty()) {
+    m_awardSpotLogged.clear();
+    writeToALLTXT("Award: no needed station heard near you any more");
+  }
+  QString myGrid = m_config.my_grid();
+  if (!m_passiveMode || !m_autoBand || !m_mode.startsWith("FT") || myGrid.length() < 4
+      || m_awardNeeds.need_count() == 0 || m_awardSpotProc || now < m_awardSpotNextMs) return;
+  // PSK Reporter asks automated clients for at most one query every 5 minutes.
+  m_awardSpotNextMs = now + 5 * 60 * 1000;
+  QString query = AwardSpotter::next_query(myGrid, m_awardNeeds.spot_fields(), m_awardNeeds.spot_calls(),
+                                           m_mode, m_awardSpotCursor);
+  m_awardSpotProc = new QProcess(this);
+  connect(m_awardSpotProc, static_cast<void (QProcess::*)(int, QProcess::ExitStatus)>(&QProcess::finished),
+          this, [this, query](int code, QProcess::ExitStatus status) {
+    QByteArray body = m_awardSpotProc->readAllStandardOutput();
+    QByteArray err = m_awardSpotProc->readAllStandardError();
+    m_awardSpotProc->deleteLater();
+    m_awardSpotProc = nullptr;
+    qint64 now = m_jtdxtime->currentMSecsSinceEpoch2();
+    if (status != QProcess::NormalExit || code != 0 || !body.contains("receptionReports")) {
+      if (now - m_awardSpotErrorLoggedMs > 3600 * 1000LL) {
+        m_awardSpotErrorLoggedMs = now;
+        writeToALLTXT(QString("Award spotter: PSK Reporter query failed (curl exit %1) %2")
+                      .arg(code).arg(QString::fromUtf8(err.left(150)).trimmed()));
+      }
+      return;
+    }
+    auto need = [this](QString const& call, QString const& grid) {
+      QString cn;
+      m_logBook.getDXCC(call, cn);
+      return m_awardNeeds.need_for_station(cn, Radio::base_callsign(call), grid);
+    };
+    auto fresh = AwardSpotter::find_spots(AwardSpotter::parse_reports(body), m_config.my_grid(),
+                                          need, 1500., now);
+    m_awardSpots = AwardSpotter::merge(m_awardSpots, fresh, now);
+    QStringList seen;
+    for (auto const& s : m_awardSpots) seen << s.call + " " + s.band;
+    seen.sort();
+    QString key = seen.join(", ");
+    if (key != m_awardSpotLogged) {
+      bool had = !m_awardSpotLogged.isEmpty();
+      m_awardSpotLogged = key;
+      AwardSpotter::Spot b = AwardSpotter::best(m_awardSpots);
+      if (!b.band.isEmpty())
+        writeToALLTXT(QString("Award: %1 (%2) heard near you on %3: %4 dB at %5, %6 km away%7")
+                      .arg(b.reason, b.call, b.band).arg(b.snr).arg(b.receiver).arg(qRound(b.km))
+                      .arg(m_awardSpots.size() > 1 ? QString("; all spots: %1").arg(key) : QString()));
+      else if (had)
+        writeToALLTXT("Award: no needed station heard near you any more");
+    }
+  });
+  QStringList args;
+  args << "-sS" << "--max-time" << "40" << "--retry" << "0"
+       << "-A" << "JTDX-AwardSpotter/1.0" << "-H" << "Accept: text/xml,application/xml"
+       << "https://retrieve.pskreporter.info/query?" + query;
+  m_awardSpotProc->start("curl", args);
 }
 
 void MainWindow::passive_save_cooldowns()
@@ -4912,12 +5037,14 @@ void MainWindow::process_Auto()
         && (m_status == QsoHistory::RCQ || m_status == QsoHistory::SCALL || m_status == QsoHistory::SREPORT)) {
       QString capBase = Radio::base_callsign(hisCall);
       if (capBase != m_callCapCall) { m_callCapCall = capBase; m_callCapCount = 0; }
-      int cap = qMax(passiveBudget * 2, passiveBudget + 4);
+      int cap = m_paceActive ? passiveBudget + 2 : qMax(passiveBudget * 2, passiveBudget + 4);
       if (++m_callCapCount > cap) {
-        writeToALLTXT(QString("Passive mode: %1 no answer after %2 calls (retry count stuck at %3), giving up")
-                      .arg(hisCall).arg(m_callCapCount - 1).arg(count));
+        writeToALLTXT(QString("Passive mode: %1 no answer after %2 calls (retry count stuck at %3), giving up%4")
+                      .arg(hisCall).arg(m_callCapCount - 1).arg(count)
+                      .arg(m_paceActive ? "; fast pace, back in 3 min" : ""));
         update_autoseq_status(tr("%1 no answer after %2 calls, cooldown").arg(hisCall).arg(m_callCapCount - 1));
-        passive_apply_cooldown(hisCall, m_config.cooldownIgnored());
+        if (m_paceActive) passive_short_cooldown(hisCall, 3);
+        else passive_apply_cooldown(hisCall, m_config.cooldownIgnored());
         m_qsoHistory.reset_count(hisCall);
         clearDX(" cleared, no answer after call cap");
         hisCall = m_hisCall;
@@ -5076,7 +5203,12 @@ void MainWindow::process_Auto()
           writeToALLTXT("Passive mode: " + hisCall + " retry " + QString::number(count) + "/" + QString::number(maxRetries));
         } else {
           // Give up - max retries reached, or region went dead
-          if (m_passiveMode) {
+          if (m_passiveMode && m_paceActive && !regionGone) {
+            passive_short_cooldown(hisCall, 3);
+            update_autoseq_status(tr("%1 no reply after %2 tries, fast pace → next station").arg(hisCall).arg(count));
+            writeToALLTXT(QString("Passive mode: %1 no reply after %2 tries; fast pace, back in 3 min")
+                          .arg(hisCall).arg(count));
+          } else if (m_passiveMode) {
             int baseMin = regionGone ? m_config.cooldownIgnored()
                                      : (m_reply_other ? m_config.cooldownBusy() : m_config.cooldownIgnored());
             passive_apply_cooldown(hisCall, baseMin);

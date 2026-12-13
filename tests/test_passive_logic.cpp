@@ -13,6 +13,7 @@
 #include "PowerMonitor.h"
 #include "BandPlanner.h"
 #include "AwardNeeds.h"
+#include "AwardSpotter.h"
 #include <QDateTime>
 #include <cmath>
 
@@ -197,6 +198,16 @@ namespace
     CHECK (PassiveGoal::retry_budget (Goal::NewDxcc, dx, 5) == 9);
     CHECK (PassiveGoal::retry_budget (Goal::NewDxcc, plain, 5) == 4);
     CHECK (PassiveGoal::retry_budget (Goal::NewDxcc, dx, 20) == 12);   // capped
+
+    // Fast pace: with other stations waiting, fewer calls each.
+    CHECK (PassiveGoal::retry_budget (Goal::Balanced, plain, 6, 0) == 6);
+    CHECK (PassiveGoal::retry_budget (Goal::Balanced, plain, 6, 1) == 6);   // one waiting is not a queue
+    CHECK (PassiveGoal::retry_budget (Goal::Balanced, plain, 6, 2) == 3);
+    CHECK (PassiveGoal::retry_budget (Goal::Balanced, plain, 6, 5) == 2);
+    CHECK (PassiveGoal::retry_budget (Goal::Balanced, plain, 1, 5) == 1);   // never raised
+    CHECK (PassiveGoal::retry_budget (Goal::NewDxcc, dx, 5, 5) == 4);       // goal targets keep a little more
+    Features need = base_station (); need.award_need = "WAS: Hawaii";
+    CHECK (PassiveGoal::retry_budget (Goal::Balanced, need, 6, 9) == 12);   // award targets keep all of it
   }
 
   void test_goal_keys ()
@@ -506,6 +517,77 @@ static void test_award_needs ()
   CHECK (PassiveGoal::explain (Goal::Balanced, award).contains ("needed for WAS: Alaska"));
 }
 
+static void test_award_targets ()
+{
+  // Every kind of target the needs file can name.
+  AwardNeeds n;
+  CHECK (n.load (R"({"needed_entities":[{"entity":"Hawaii","award":"WAS","grids":["BL","BK"],
+                                         "countries":["United States","Hawaii"]}],
+                     "needed_calls":[{"call":"vp8xx","award":"DXCC"}],
+                     "needed_grids":[{"grid":"FN31","award":"VUCC"}]})"));
+  CHECK (n.need_count () == 3);
+  CHECK (n.need_for_station ("OC,Hawaii,31,61", "KH6ABC", "") == "WAS: Hawaii");       // by entity
+  CHECK (n.need_for_station ("NA,United States,5,8", "W1ABC", "BL11") == "WAS: Hawaii"); // mainland call in Hawaii
+  CHECK (n.need_for_station ("AS,Asiatic Russia,19,26", "UA0ABC", "BL11").isEmpty ());  // not a US call
+  CHECK (n.need_for_station ("NA,United States,5,8", "W1ABC", "FN42").isEmpty ());
+  CHECK (n.need_for_station ("NA,United States,5,8", "W1ABC", "FN31pr") == "VUCC: FN31"); // by grid
+  CHECK (n.need_for_station ("SA,Falkland Islands,13,16", "VP8XX", "") == "DXCC: VP8XX"); // by call
+  CHECK (n.spot_fields () == QStringList ({"BK", "BL", "FN"}));
+  CHECK (n.spot_calls () == QStringList ({"VP8XX"}));
+  // Files from before grids and calls existed still load.
+  AwardNeeds old;
+  CHECK (old.load (R"({"needed_entities":[{"entity":"Alaska","award":"WAS"}]})"));
+  CHECK (old.need_reason ("NA,Alaska,1,1") == "WAS: Alaska");
+  CHECK (old.spot_fields ().isEmpty ());
+}
+
+static void test_award_spotter ()
+{
+  using namespace AwardSpotter;
+  CHECK (band_for_hz (14075000) == "20m");
+  CHECK (band_for_hz (7074000) == "40m");
+  CHECK (band_for_hz (10136000) == "30m");
+  CHECK (band_for_hz (5000).isEmpty ());
+  CHECK (distance_km ("FM14", "FM14") < 1.);
+  CHECK (distance_km ("FM14", "BL11") > 7000.);
+  CHECK (distance_km ("FM14", "xx") < 0.);
+
+  qint64 t = 1797131000;   // seconds
+  QByteArray xml = QString (R"(<?xml version="1.0"?><receptionReports>
+    <receptionReport receiverCallsign="K4XYZ" receiverLocator="FM17ab" senderCallsign="WH6ABC" senderLocator="BL11ci" frequency="14075123" flowStartSeconds="%1" mode="FT8" sNR="-12" />
+    <receptionReport receiverCallsign="JA1ZZZ" receiverLocator="PM95" senderCallsign="WH6ABC" senderLocator="BL11ci" frequency="21075000" flowStartSeconds="%1" mode="FT8" sNR="-3" />
+    <receptionReport receiverCallsign="K4XYZ" receiverLocator="FM17ab" senderCallsign="K1ABC" senderLocator="FN42" frequency="7075000" flowStartSeconds="%1" mode="FT8" sNR="-5" />
+    <receptionReport receiverCallsign="K4XYZ" receiverLocator="FM17ab" senderCallsign="WH6DEF" senderLocator="BL01" flowStartSeconds="%1" mode="FT8" sNR="-9" />
+  </receptionReports>)").arg (t).toUtf8 ();
+  auto reps = parse_reports (xml);
+  CHECK (reps.size () == 3);                                 // the one without a frequency is dropped
+  NeedFn hawaii = [] (QString const&, QString const& grid) {
+    return grid.startsWith ("BL") ? QString ("WAS: Hawaii") : QString ();
+  };
+  qint64 now = (t + 60) * 1000;
+  auto spots = find_spots (reps, "FM14", hawaii, 1500., now);
+  CHECK (spots.size () == 1);                                // Japan is too far, K1ABC not needed
+  CHECK (spots.value (0).band == "20m" && spots.value (0).receiver == "K4XYZ" && spots.value (0).snr == -12);
+  CHECK (find_spots (reps, "FM14", hawaii, 1500., (t + 21 * 60) * 1000).isEmpty ());   // too old
+
+  Spot a; a.call = "WH6A"; a.band = "20m"; a.snr = -20; a.when_ms = now;
+  Spot b = a; b.call = "KL7B";
+  Spot c = a; c.call = "WH6C"; c.band = "15m"; c.snr = -2;
+  CHECK (best ({a, b, c}).band == "20m");                    // more needed stations beats one loud one
+  CHECK (best ({}).band.isEmpty ());
+  Spot stale = c; stale.when_ms = now - 25 * 60 * 1000;
+  auto m = merge ({stale}, {a}, now);
+  CHECK (m.size () == 1 && m.value (0).call == "WH6A");
+
+  int cur = 0;
+  CHECK (next_query ("FM14bg", {"BL"}, {"VP8XX"}, "FT8", cur).startsWith ("callsign=FM14&modify=grid&flowStartSeconds=-900&rronly=1&mode=FT8"));
+  CHECK (next_query ("FM14bg", {"BL"}, {"VP8XX"}, "FT8", cur).startsWith ("callsign=BL&modify=grid"));
+  CHECK (next_query ("FM14bg", {"BL"}, {"VP8XX"}, "FT8", cur).startsWith ("callsign=FM14"));
+  CHECK (next_query ("FM14bg", {"BL"}, {"VP8XX"}, "FT8", cur).startsWith ("senderCallsign=VP8XX&"));
+  int c2 = 1;
+  CHECK (next_query ("FM14", {}, {}, "FT4", c2).startsWith ("callsign=FM14&modify=grid") );   // nothing else to ask
+}
+
 int main ()
 {
   test_privileges ();
@@ -517,6 +599,8 @@ int main ()
   test_power_monitor ();
   test_band_planner ();
   test_award_needs ();
+  test_award_targets ();
+  test_award_spotter ();
   std::printf ("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
