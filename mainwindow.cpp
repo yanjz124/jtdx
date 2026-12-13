@@ -4423,8 +4423,10 @@ void MainWindow::award_spot_tick()
       m_logBook.getDXCC(call, cn);
       return m_awardNeeds.need_for_station(cn, Radio::base_callsign(call), grid);
     };
-    auto fresh = AwardSpotter::find_spots(AwardSpotter::parse_reports(body), m_config.my_grid(),
-                                          need, 1500., now);
+    auto reports = AwardSpotter::parse_reports(body);
+    auto fresh = AwardSpotter::find_spots(reports, m_config.my_grid(), need, 1500., now);
+    writeToALLTXT(QString("Award spotter: %1: %2 reports, %3 needed station(s) heard near you")
+                  .arg(query.section('&', 0, 0)).arg(reports.size()).arg(fresh.size()));
     m_awardSpots = AwardSpotter::merge(m_awardSpots, fresh, now);
     QStringList seen;
     for (auto const& s : m_awardSpots) seen << s.call + " " + s.band;
