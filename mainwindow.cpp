@@ -3961,23 +3961,37 @@ void MainWindow::passive_quiet_tx()
   if (m_hisCall.isEmpty() || !ui->TxFreqSpinBox->isEnabled()) return;
   QString base = Radio::base_callsign(m_hisCall);
   int cur = ui->TxFreqSpinBox->value();
-  if (base == m_quietTxCall) {
-    // Same station: keep the frequency we chose for the whole QSO.
-    if (m_quietTxHz > 0 && cur != m_quietTxHz) ui->TxFreqSpinBox->setValue(m_quietTxHz);
-    return;
-  }
   qint64 now = m_jtdxtime->currentMSecsSinceEpoch2();
   // Other callers tend to sit on the called station's frequency.
   QList<int> avoid {ui->RxFreqSpinBox->value()};
+  bool recheck = false;
+  if (base == m_quietTxCall) {
+    // Once they answer, stay put for the rest of the QSO. While we are
+    // still calling, look again before each call and move only if a signal
+    // now sits on top of ours.
+    bool calling = m_status == QsoHistory::RCQ || m_status == QsoHistory::SCALL
+                   || m_status == QsoHistory::SREPORT;
+    if (!calling || m_quietTxHz <= 0 || now - m_quietCheckedMs < 10000) {
+      if (m_quietTxHz > 0 && cur != m_quietTxHz) ui->TxFreqSpinBox->setValue(m_quietTxHz);
+      return;
+    }
+    recheck = true;
+  }
+  m_quietCheckedMs = now;
   QuietFreq::Pick p = QuietFreq::pick(m_heardFreqs, m_txFirst, now,
-                                      m_quietTxHz > 0 ? m_quietTxHz : cur, avoid);
+                                      m_quietTxHz > 0 ? m_quietTxHz : cur, avoid,
+                                      300, 2500, 300000, recheck ? 0 : QuietFreq::kClear);
+  if (recheck && p.kept) {
+    if (cur != m_quietTxHz) ui->TxFreqSpinBox->setValue(m_quietTxHz);
+    return;
+  }
   m_quietTxCall = base;
   if (p.hz <= 0) { m_quietTxHz = -1; return; }
   m_quietTxHz = p.hz;
   if (cur != p.hz) ui->TxFreqSpinBox->setValue(p.hz);
   writeToALLTXT(QString("Passive mode: TX %1 Hz for %2 (%3, nearest signal edge %4 Hz away; %5 signals heard)")
                 .arg(p.hz).arg(m_hisCall)
-                .arg(p.kept ? "still clear" : "clearest spot")
+                .arg(p.kept ? "still clear" : recheck ? "moved, a signal landed on our spot" : "clearest spot")
                 .arg(p.gap >= QuietFreq::kCap ? QString(">%1").arg(QuietFreq::kCap) : QString::number(p.gap))
                 .arg(p.used));
 }

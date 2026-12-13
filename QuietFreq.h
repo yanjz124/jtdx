@@ -36,10 +36,12 @@ namespace QuietFreq
   // Choose where to call from. Uses signals heard in our TX period over the
   // last `window_ms`, or all signals when too few were heard there; `avoid`
   // adds frequencies we know are busy (the called station: other callers
-  // pile onto it). Keeps `current_hz` when it is still clear.
+  // pile onto it). Keeps `current_hz` while it has `keep_gap` Hz of clear
+  // space; between repeat calls to one station pass 0, so we move only when
+  // a signal now overlaps ours.
   Pick pick (QList<Heard> const& heard, bool tx_first, qint64 now_ms, int current_hz,
              QList<int> const& avoid = {}, int lo = 300, int hi = 2500,
-             qint64 window_ms = 300000);
+             qint64 window_ms = 300000, int keep_gap = kClear);
 }
 
 #endif

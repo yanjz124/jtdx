@@ -671,6 +671,7 @@ private:
   QList<QuietFreq::Heard> m_heardFreqs;
   QString m_quietTxCall;
   int m_quietTxHz = -1;
+  qint64 m_quietCheckedMs = 0;
   // Per-band snapshots of candidates + cooldowns. Switching bands saves the
   // active state and restores the target band's prior state. Keyed by band
   // name (e.g. "20m"). Decay still applies after restore — stations heard

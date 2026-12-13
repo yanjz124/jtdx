@@ -644,6 +644,13 @@ static void test_quiet_freq ()
   QList<Heard> old {at (1500, true, 600), at (1510, true, 600), at (1520, true, 600)};
   p = pick (old, true, now, 1500);
   CHECK (p.kept);
+  // Between repeat calls: a neighbor 30 Hz away is tolerated, an overlap is not.
+  QList<Heard> near {at (1030 + kWidth, true), at (1200, true), at (1300, true)};
+  CHECK (pick (near, true, now, 1000, {}, 300, 2500, 300000, 0).kept);
+  CHECK (!pick (near, true, now, 1000).kept);         // a new call wants real space
+  QList<Heard> onTop {at (1020, true), at (1200, true), at (1300, true)};
+  p = pick (onTop, true, now, 1000, {}, 300, 2500, 300000, 0);
+  CHECK (!p.kept && p.gap >= kClear);
   p = pick ({}, true, now, 2490);
   CHECK (p.hz >= 300 && p.hz <= 2450);
 }

@@ -13,7 +13,7 @@ int gap_at (QList<int> const& occupied, int hz)
 }
 
 Pick pick (QList<Heard> const& heard, bool tx_first, qint64 now_ms, int current_hz,
-           QList<int> const& avoid, int lo, int hi, qint64 window_ms)
+           QList<int> const& avoid, int lo, int hi, qint64 window_ms, int keep_gap)
 {
   QList<int> ours, all;
   for (auto const& h : heard) {
@@ -29,7 +29,7 @@ Pick pick (QList<Heard> const& heard, bool tx_first, qint64 now_ms, int current_
   int top = hi - kWidth;
   if (current_hz >= lo && current_hz <= top) {
     int g = gap_at (occ, current_hz);
-    if (g >= kClear) { p.hz = current_hz; p.gap = g; p.kept = true; return p; }
+    if (g >= keep_gap) { p.hz = current_hz; p.gap = g; p.kept = true; return p; }
   }
   int anchor = (current_hz >= lo && current_hz <= top) ? current_hz : 1500;
   for (int hz = lo; hz <= top; hz += 5) {
