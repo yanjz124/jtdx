@@ -440,6 +440,11 @@ static void test_band_planner ()
     ev[1].answer = 0.; ev[1].decodes = 6.;                                     // 30 m deaf too
     CHECK (decide_hop ("40m", ev, 60, false, here, pol, &why).isEmpty ());
     CHECK (why.contains ("every other band"));
+    // 2026-12-13 06:51Z: the only band left was 17 m, closed at night.
+    BandScore b17; b17.band = "17m"; b17.score = 0.12;
+    QList<BandScore> night {b40, b17};
+    CHECK (decide_hop ("40m", night, 60, false, here, pol, &why).isEmpty ());
+    CHECK (why.contains ("no other band looks open"));
 
     // From a dead band, a busy band is worth a try even if it did not answer.
     QList<BandScore> from30 {b40, b30};

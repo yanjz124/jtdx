@@ -90,7 +90,10 @@ namespace BandPlanner
     int dead_band_min = 6;         // ...unless it is dead for this long
     double dead_decodes = 2.;      // "dead" = fewer decodes per cycle than this
     double switch_margin = 0.15;   // best must beat current by this much
-    int deaf_calls = 90;           // this many calls in a row with no reply
+    int deaf_calls = 90;
+    // Leave a band that does not answer only for one that may be open: on
+    // 2026-12-13 at 06:51Z the planner left 40 m for 17 m, closed at night.
+    double deaf_min_score = 0.3;           // this many calls in a row with no reply
                                    // (about 45 min) make a band "deaf"
   };
 

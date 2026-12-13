@@ -286,6 +286,11 @@ QString decide_hop (QString const& current, QList<BandScore> const& scores,
     say (QString ("%1 does not answer, but every other band is dead or does not answer either").arg (current));
     return {};
   }
+  if (deaf && best->score < policy.deaf_min_score) {
+    say (QString ("%1 does not answer, but no other band looks open (best: %2, %3)")
+         .arg (current).arg (best->band).arg (best->score, 0, 'f', 2));
+    return {};
+  }
   if (deaf) {
     say (QString ("%1 does not answer (%2 calls without a reply); %3 looks better: %4")
          .arg (current).arg (here.unanswered).arg (best->band).arg (best->reason));
