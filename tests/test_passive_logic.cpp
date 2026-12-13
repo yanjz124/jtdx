@@ -337,6 +337,18 @@ static void test_band_planner ()
     CHECK (ns.value (1).score < ns.value (0).score);
     CHECK (ns.value (1).score < 0.4);
   }
+  // Around sunrise a dead reading is held for 45 min only, so 20 m can be
+  // retried as it opens (2026-12-13: dead at 11:59Z, sunrise 12:10Z).
+  {
+    QDateTime morning = QDateTime::fromString ("2026-12-13T12:50:00Z", Qt::ISODate);
+    qint64 t = morning.toMSecsSinceEpoch ();
+    QHash<QString, Observed> mobs;
+    Observed d20; d20.avg_decodes = 0.2; d20.cycles = 20; d20.last_ms = t - 50 * 60000;
+    mobs.insert ("20m", d20);
+    double held = 0.3 * predicted_openness ("20m", sun_elevation_deg (lat, lon, morning), 12, lat, quiet);
+    auto ms = score_bands ({"20m"}, "FM14bg", morning, quiet, mobs);
+    CHECK (ms.value (0).score > held + 0.05);   // weighted 0.4, not 0.7
+  }
 
   // Observed decodes override the model: a busy 40 m at noon beats a dead 20 m.
   QHash<QString, Observed> obs;

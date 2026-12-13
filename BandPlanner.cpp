@@ -224,8 +224,12 @@ QList<BandScore> score_bands (QList<QString> const& bands, QString const& grid,
       // planner went 40 -> 30 m at 01:56 and again at 03:47, finding 30 m
       // dead (0.1-0.2 decodes/cycle) both times, because the all-day
       // prediction outweighed a measurement over 30 min old.
+      // From twilight on, bands open within the hour, so a dead reading
+      // holds only 45 min: at 11:59Z on 12-13 20 m was dead just before
+      // sunrise and would otherwise have been shut out until 14Z.
       double age_min = (now - o.last_ms) / 60000.;
-      double w = (age_min < 30. || o.avg_decodes < 2.) ? 0.7 : 0.4;
+      double dead_hold = elev > -12. ? 45. : 120.;
+      double w = (age_min < 30. || (o.avg_decodes < 2. && age_min < dead_hold)) ? 0.7 : 0.4;
       s.score = (1. - w) * s.predicted + w * s.observed;
       s.reason = QString ("%1; heard %2 decodes/cycle %3 min ago")
         .arg (why).arg (o.avg_decodes, 0, 'f', 1).arg (qRound (age_min));
