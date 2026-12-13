@@ -42,6 +42,7 @@
 #include "PassiveGoal.h"
 #include "AwardNeeds.h"
 #include "AwardSpotter.h"
+#include "QuietFreq.h"
 #include "FccCompliance.h"
 #include "PowerMonitor.h"
 #include "BandPlanner.h"
@@ -137,6 +138,7 @@ public slots:
   int  passive_retry_budget(QString const& call, int prio, QString const& grid);
   int  passive_fresh_waiting(QString const& except_base);
   void passive_short_cooldown(QString const& call, int minutes);
+  void passive_quiet_tx();
   void switch_passive_band(QString const& band);
   void engage_tx_lock(QString const& reason);
   QString pending_tx_message() const;
@@ -665,6 +667,10 @@ private:
   // Fast pace: fewer calls per station while others are waiting.
   bool m_paceActive = false;     // the last budget was cut by fast pace
   bool m_paceLoggedOn = false;   // last logged state
+  // Quiet TX frequency: signals heard lately, and the pick for the current call.
+  QList<QuietFreq::Heard> m_heardFreqs;
+  QString m_quietTxCall;
+  int m_quietTxHz = -1;
   // Per-band snapshots of candidates + cooldowns. Switching bands saves the
   // active state and restores the target band's prior state. Keyed by band
   // name (e.g. "20m"). Decay still applies after restore — stations heard

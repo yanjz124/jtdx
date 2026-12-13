@@ -14,6 +14,7 @@
 #include "BandPlanner.h"
 #include "AwardNeeds.h"
 #include "AwardSpotter.h"
+#include "QuietFreq.h"
 #include <QDateTime>
 #include <cmath>
 
@@ -606,6 +607,47 @@ static void test_award_spotter ()
   CHECK (next_query ("FM14", {}, {}, "FT4", c2).startsWith ("callsign=FM14&modify=grid") );   // nothing else to ask
 }
 
+static void test_quiet_freq ()
+{
+  using namespace QuietFreq;
+  CHECK (gap_at ({}, 1000) == kCap);
+  CHECK (gap_at ({1000}, 1100) == 50);
+  CHECK (gap_at ({1000}, 1020) == -30);              // overlapping
+  qint64 now = 10000000;
+  auto at = [now] (int hz, bool first, int ago_s = 30) { Heard h; h.hz = hz; h.first = first; h.ms = now - ago_s * 1000LL; return h; };
+
+  // Busy everywhere but 1600-1900 Hz in our (first) period.
+  QList<Heard> heard;
+  for (int hz = 300; hz <= 2450; hz += 100) if (hz < 1600 || hz > 1900) heard << at (hz, true);
+  Pick p = pick (heard, true, now, 1003);
+  CHECK (p.hz >= 1700 && p.hz <= 1800);              // middle of the gap
+  CHECK (!p.kept && p.gap >= 100);
+
+  // Signals in the other period do not collide with us.
+  QList<Heard> other;
+  for (int i = 0; i < 5; ++i) other << at (1000 + i, false);
+  for (int hz : {500, 600, 2200}) other << at (hz, true);
+  p = pick (other, true, now, 1003);
+  CHECK (p.kept && p.hz == 1003);
+
+  // ...unless almost nothing was heard in ours: then everything counts.
+  QList<Heard> sparse {at (1003, false), at (1010, false), at (2000, true)};
+  p = pick (sparse, true, now, 1003);
+  CHECK (!p.kept && gap_at ({1003, 1010, 2000}, p.hz) >= kClear);
+
+  // The called station's frequency is avoided: callers pile onto it.
+  p = pick ({}, true, now, 1822, {1822});
+  CHECK (!p.kept && qAbs (p.hz - 1822) >= kWidth + kClear);
+  CHECK (qAbs (p.hz - 1822) < 400);                  // but no farther than needed
+
+  // Old signals are forgotten; the result stays inside the window.
+  QList<Heard> old {at (1500, true, 600), at (1510, true, 600), at (1520, true, 600)};
+  p = pick (old, true, now, 1500);
+  CHECK (p.kept);
+  p = pick ({}, true, now, 2490);
+  CHECK (p.hz >= 300 && p.hz <= 2450);
+}
+
 int main ()
 {
   test_privileges ();
@@ -619,6 +661,7 @@ int main ()
   test_award_needs ();
   test_award_targets ();
   test_award_spotter ();
+  test_quiet_freq ();
   std::printf ("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

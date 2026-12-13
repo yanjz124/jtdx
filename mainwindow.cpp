@@ -3956,6 +3956,32 @@ int MainWindow::passive_fresh_waiting(QString const& except_base)
   return n;
 }
 
+void MainWindow::passive_quiet_tx()
+{
+  if (m_hisCall.isEmpty() || !ui->TxFreqSpinBox->isEnabled()) return;
+  QString base = Radio::base_callsign(m_hisCall);
+  int cur = ui->TxFreqSpinBox->value();
+  if (base == m_quietTxCall) {
+    // Same station: keep the frequency we chose for the whole QSO.
+    if (m_quietTxHz > 0 && cur != m_quietTxHz) ui->TxFreqSpinBox->setValue(m_quietTxHz);
+    return;
+  }
+  qint64 now = m_jtdxtime->currentMSecsSinceEpoch2();
+  // Other callers tend to sit on the called station's frequency.
+  QList<int> avoid {ui->RxFreqSpinBox->value()};
+  QuietFreq::Pick p = QuietFreq::pick(m_heardFreqs, m_txFirst, now,
+                                      m_quietTxHz > 0 ? m_quietTxHz : cur, avoid);
+  m_quietTxCall = base;
+  if (p.hz <= 0) { m_quietTxHz = -1; return; }
+  m_quietTxHz = p.hz;
+  if (cur != p.hz) ui->TxFreqSpinBox->setValue(p.hz);
+  writeToALLTXT(QString("Passive mode: TX %1 Hz for %2 (%3, nearest signal edge %4 Hz away; %5 signals heard)")
+                .arg(p.hz).arg(m_hisCall)
+                .arg(p.kept ? "still clear" : "clearest spot")
+                .arg(p.gap >= QuietFreq::kCap ? QString(">%1").arg(QuietFreq::kCap) : QString::number(p.gap))
+                .arg(p.used));
+}
+
 void MainWindow::passive_short_cooldown(QString const& call, int minutes)
 {
   // Fast pace moves on early by choice, not because the station ignored us,
@@ -3978,6 +4004,8 @@ void MainWindow::switch_passive_band(QString const& band)
   m_currentBand = band;
   m_bandArrivedMs = m_jtdxtime->currentMSecsSinceEpoch2();
   m_bandObserved[band].unanswered = 0;
+  m_heardFreqs.clear();
+  m_quietTxCall.clear();
   if (m_passiveMode) update_candidate_panel();
 }
 
@@ -5885,6 +5913,16 @@ void MainWindow::readFromStdout()                             //readFromStdout
 		tcut = tcut.remove(0,23);
 	  }
       if (!decodedtext.isDebug()) m_nDecodes ++;
+      if (!decodedtext.isDebug() && m_mode.startsWith("FT") && m_TRperiod > 0.) {
+        QuietFreq::Heard h;
+        h.hz = decodedtext.frequencyOffset();
+        h.ms = m_jtdxtime->currentMSecsSinceEpoch2();
+        h.first = int(decodedtext.timeInSeconds() / m_TRperiod) % 2 == 0;
+        m_heardFreqs << h;
+        while (m_heardFreqs.size() > 3000
+               || (!m_heardFreqs.isEmpty() && h.ms - m_heardFreqs.first().ms > 600000))
+          m_heardFreqs.removeFirst();
+      }
       auto decodedtextmsg = decodedtext.message();
       bool mycallinmsg = false;
       if (!m_baseCall.isEmpty () && Radio::base_callsign (decodedtext.call()) == m_baseCall) mycallinmsg = true;
@@ -6386,6 +6424,8 @@ void MainWindow::guiUpdate()
 
     // Passive mode: now and then sit out a call to hear our own TX period.
     if (m_bTxTime && !m_tune && g_iptt == 0 && !m_transmitting && listen_slot(ms)) m_bTxTime = false;
+    if (m_bTxTime && !m_tune && g_iptt == 0 && !m_transmitting && m_passiveMode && !m_houndMode
+        && m_mode.startsWith("FT")) passive_quiet_tx();
 
     // FCC Part 97 guard: license privileges always (when a class is set);
     // automatic-control rules (97.221) whenever passive mode is driving TX.
@@ -7318,7 +7358,7 @@ void MainWindow::processMessage(QString const& messages, int position, bool alt,
 
   // Don't change Tx freq if in a fast mode;
   // unless m_lockTxFreq is true or CTRL is held down
-  if (m_lockTxFreq or ctrl or TxModeChanged) {
+  if ((m_lockTxFreq && !m_passiveMode) or ctrl or TxModeChanged) {
      if (ui->TxFreqSpinBox->isEnabled ()) {
         ui->TxFreqSpinBox->setValue(frequency);
      } else {
@@ -8609,7 +8649,8 @@ void MainWindow::on_TxFreqSpinBox_valueChanged(int n)
 {
 //  if(n<200 && (!m_rigOk || ui->readFreq->text()!="S")) n=200;
   m_wideGraph->setTxFreq(n);
-  if(m_lockTxFreq) ui->RxFreqSpinBox->setValue(n);
+  // Passive mode calls from a clear frequency of its own (passive_quiet_tx).
+  if(m_lockTxFreq && !m_passiveMode) ui->RxFreqSpinBox->setValue(n);
   if (m_tci) Q_EMIT m_config.transceiver_trfrequency(n - m_XIT);
   else Q_EMIT transmitFrequency (n - m_XIT);
   statusUpdate ();
@@ -8618,7 +8659,7 @@ void MainWindow::on_TxFreqSpinBox_valueChanged(int n)
 void MainWindow::on_RxFreqSpinBox_valueChanged(int n)
 {
   m_wideGraph->setRxFreq(n);
-  if (m_lockTxFreq && ui->TxFreqSpinBox->isEnabled ()) ui->TxFreqSpinBox->setValue (n);
+  if (m_lockTxFreq && !m_passiveMode && ui->TxFreqSpinBox->isEnabled ()) ui->TxFreqSpinBox->setValue (n);
   statusUpdate ();
 }
 
