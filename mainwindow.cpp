@@ -970,6 +970,7 @@ MainWindow::MainWindow(bool multiple, QSettings * settings, QSharedMemory *shdme
   // Restore persisted passive-mode cooldowns so a JTDX restart doesn't
   // forget which deadbeat stations we just decided to skip (#14).
   passive_load_cooldowns();
+  load_band_observed();
   m_solarFeed = new SolarFeed {network_manager, this};
   connect (m_solarFeed, &SolarFeed::updated, this, [this] (BandPlanner::Solar const& sol) {
     writeToALLTXT(QString("Solar: SFI %1, Kp %2").arg(sol.sfi, 0, 'f', 0).arg(sol.kp, 0, 'f', 1));
@@ -4155,6 +4156,50 @@ void MainWindow::note_band_cycle(int decodes)
   o.avg_decodes = o.cycles == 0 ? decodes : 0.8 * o.avg_decodes + 0.2 * decodes;
   ++o.cycles;
   o.last_ms = now;
+  if (now - m_bandObservedSavedMs > 120000) save_band_observed();
+}
+
+void MainWindow::save_band_observed()
+{
+  // What each band sounded like survives a restart, so the planner does
+  // not re-try a band it just found dead.
+  m_bandObservedSavedMs = m_jtdxtime->currentMSecsSinceEpoch2();
+  QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+  QDir().mkpath(dir);
+  QJsonObject root;
+  for (auto it = m_bandObserved.constBegin(); it != m_bandObserved.constEnd(); ++it) {
+    BandPlanner::Observed const& o = it.value();
+    QJsonObject b;
+    b.insert("avg_decodes", o.avg_decodes);
+    b.insert("cycles", o.cycles);
+    b.insert("last_ms", QJsonValue(qint64(o.last_ms)));
+    b.insert("calls", o.calls);
+    b.insert("replies", o.replies);
+    b.insert("calls_ms", QJsonValue(qint64(o.calls_ms)));
+    root.insert(it.key(), b);
+  }
+  QFile f(dir + "/band_observed.json");
+  if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
+  f.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+}
+
+void MainWindow::load_band_observed()
+{
+  QString dir = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+  QFile f(dir + "/band_observed.json");
+  if (!f.open(QIODevice::ReadOnly)) return;
+  QJsonObject root = QJsonDocument::fromJson(f.readAll()).object();
+  for (auto it = root.constBegin(); it != root.constEnd(); ++it) {
+    QJsonObject b = it.value().toObject();
+    BandPlanner::Observed o;
+    o.avg_decodes = b.value("avg_decodes").toDouble();
+    o.cycles = b.value("cycles").toInt();
+    o.last_ms = qint64(b.value("last_ms").toDouble());
+    o.calls = b.value("calls").toDouble();
+    o.replies = b.value("replies").toDouble();
+    o.calls_ms = qint64(b.value("calls_ms").toDouble());
+    m_bandObserved.insert(it.key(), o);   // stale entries age out in the planner
+  }
 }
 
 void MainWindow::refresh_audio_output_device()

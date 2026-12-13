@@ -149,6 +149,8 @@ public slots:
   void refresh_audio_output_device();
   void passive_apply_cooldown(QString const& call, int duration_minutes_base);
   void passive_load_cooldowns();
+  void save_band_observed();
+  void load_band_observed();
   void passive_save_cooldowns();
   bool passive_should_skip_for_region(QString const& call, int prio, QString const& continent, QString * reason = nullptr);
   void refresh_wavelog_credentials();
@@ -692,7 +694,8 @@ private:
   bool m_autoBand = false;
   QStringList m_autoBandList;
   SolarFeed * m_solarFeed = nullptr;
-  QHash<QString, BandPlanner::Observed> m_bandObserved;  // per band, this session
+  QHash<QString, BandPlanner::Observed> m_bandObserved;  // per band, kept across restarts
+  qint64 m_bandObservedSavedMs = 0;
   qint64 m_bandArrivedMs = 0;        // when we arrived on m_currentBand
   bool m_cycleToMe = false;          // this RX cycle had a message to us
   // Passive mode calls nearly every cycle, so it never hears stations that

@@ -219,9 +219,13 @@ QList<BandScore> score_bands (QList<QString> const& bands, QString const& grid,
       // anyone there answers us. Busy but deaf scores like half busy.
       if (s.answer >= 0.)
         s.observed = 0.5 * s.observed + 0.5 * clamp01 (s.answer / kGoodRate);
-      // Fresh data wins more weight the newer it is.
+      // Fresh data wins more weight the newer it is. A band we found dead
+      // stays trusted as dead for the full two hours: on 2026-12-13 the
+      // planner went 40 -> 30 m at 01:56 and again at 03:47, finding 30 m
+      // dead (0.1-0.2 decodes/cycle) both times, because the all-day
+      // prediction outweighed a measurement over 30 min old.
       double age_min = (now - o.last_ms) / 60000.;
-      double w = age_min < 30. ? 0.7 : 0.4;
+      double w = (age_min < 30. || o.avg_decodes < 2.) ? 0.7 : 0.4;
       s.score = (1. - w) * s.predicted + w * s.observed;
       s.reason = QString ("%1; heard %2 decodes/cycle %3 min ago")
         .arg (why).arg (o.avg_decodes, 0, 'f', 1).arg (qRound (age_min));

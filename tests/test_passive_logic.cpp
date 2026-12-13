@@ -324,6 +324,19 @@ static void test_band_planner ()
   CHECK (d15 > d40);
   CHECK (predicted_openness ("2m", e, month, lat, quiet) == 0.);
 
+  // A band found dead an hour and a half ago at night is not retried on the
+  // strength of its all-day prediction (2026-12-13: 40 -> 30 m twice, dead both times).
+  {
+    QHash<QString, Observed> nobs;
+    qint64 t = night.toMSecsSinceEpoch ();
+    Observed d30; d30.avg_decodes = 0.2; d30.cycles = 20; d30.last_ms = t - 105 * 60000;
+    Observed w40; w40.avg_decodes = 4.4; w40.cycles = 40; w40.last_ms = t - 60000;
+    nobs.insert ("30m", d30); nobs.insert ("40m", w40);
+    auto ns = score_bands ({"40m", "30m"}, "FM14bg", night, quiet, nobs);
+    CHECK (ns.value (1).score < ns.value (0).score);
+    CHECK (ns.value (1).score < 0.4);
+  }
+
   // Observed decodes override the model: a busy 40 m at noon beats a dead 20 m.
   QHash<QString, Observed> obs;
   qint64 now = noon.toMSecsSinceEpoch ();
