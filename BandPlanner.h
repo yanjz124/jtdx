@@ -90,6 +90,11 @@ namespace BandPlanner
     int dead_band_min = 6;         // ...unless it is dead for this long
     double dead_decodes = 2.;      // "dead" = fewer decodes per cycle than this
     double switch_margin = 0.15;   // best must beat current by this much
+    // A band that answers us is not left for one we only predict unless the
+    // prediction wins by this much (2026-12-13 16:48Z: 20 m, 3% answered,
+    // left for 17 m on a 0.15 margin; 17 m and then 30 m were dead).
+    double proven_margin = 0.30;
+    double proven_rate = 0.02;     // answer rate that makes a band "proven"
     int deaf_calls = 90;
     // Leave a band that does not answer only for one that may be open: on
     // 2026-12-13 at 06:51Z the planner left 40 m for 17 m, closed at night.

@@ -459,6 +459,20 @@ static void test_band_planner ()
     CHECK (decide_hop ("40m", night, 60, false, here, pol, &why).isEmpty ());
     CHECK (why.contains ("no other band looks open"));
 
+    // A band that answers is not left for a merely predicted one on a small
+    // margin (2026-12-13 16:48Z: 20 m -> 17 m -> 30 m -> 20 m, 14 min lost).
+    {
+      BandScore w20; w20.band = "20m"; w20.score = 0.50; w20.decodes = 3.; w20.answer = 0.03;
+      BandScore p17; p17.band = "17m"; p17.score = 0.65;
+      Observed h20; h20.cycles = 100; h20.avg_decodes = 3.;
+      CHECK (decide_hop ("20m", {w20, p17}, 60, false, h20, pol, &why).isEmpty ());
+      p17.score = 0.85;
+      CHECK (decide_hop ("20m", {w20, p17}, 60, false, h20, pol, &why) == "17m");   // clearly better
+      w20.answer = 0.;                                                               // not answering
+      p17.score = 0.65;
+      CHECK (decide_hop ("20m", {w20, p17}, 60, false, h20, pol, &why) == "17m");
+    }
+
     // From a dead band, a busy band is worth a try even if it did not answer.
     QList<BandScore> from30 {b40, b30};
     from30[1].decodes = 0.2;

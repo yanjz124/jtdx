@@ -319,7 +319,10 @@ QString decide_hop (QString const& current, QList<BandScore> const& scores,
     return {};
   }
   double cur_score = cur ? cur->score : 0.;
-  if (best->score >= cur_score + policy.switch_margin) {
+  bool proven = measured_here && here_rate >= policy.proven_rate;
+  bool unmeasured = best->decodes < 0.;
+  double margin = (proven && unmeasured) ? policy.proven_margin : policy.switch_margin;
+  if (best->score >= cur_score + margin) {
     say (QString ("%1 (%2) beats %3 (%4): %5")
          .arg (best->band).arg (best->score, 0, 'f', 2).arg (current)
          .arg (cur_score, 0, 'f', 2).arg (best->reason));
