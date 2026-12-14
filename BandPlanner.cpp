@@ -183,9 +183,64 @@ double observed_activity (Observed const& o, qint64 now_ms)
   return clamp01 (o.avg_decodes / 25.);
 }
 
+QString history_key (QString const& band, int utc_hour)
+{
+  return band + "@" + QString::number (utc_hour);
+}
+
+namespace
+{
+  constexpr double kHistoryHalfLifeMs = 7. * 24. * 3600000.;
+  constexpr double kHistoryMinCycles = 40.;   // about 10 min of listening
+  constexpr double kCyclesPerHour = 120.;     // RX cycles in an hour of passive mode
+
+  HourStat & decayed (History & h, QString const& band, QDateTime const& utc)
+  {
+    qint64 now = utc.toMSecsSinceEpoch ();
+    HourStat & s = h[history_key (band, utc.toUTC ().time ().hour ())];
+    if (s.last_ms > 0 && now > s.last_ms) {
+      double f = std::pow (0.5, (now - s.last_ms) / kHistoryHalfLifeMs);
+      s.cycles *= f; s.decodes *= f; s.qsos *= f;
+    }
+    s.last_ms = now;
+    return s;
+  }
+}
+
+void note_history (History & h, QString const& band, QDateTime const& utc, int decodes)
+{
+  HourStat & s = decayed (h, band, utc);
+  s.cycles += 1.;
+  s.decodes += decodes;
+}
+
+void note_history_qso (History & h, QString const& band, QDateTime const& utc)
+{
+  decayed (h, band, utc).qsos += 1.;
+}
+
+bool history_at (History const& h, QString const& band, QDateTime const& utc,
+                 double & decodes, double & qsos_per_hour, double * cycles)
+{
+  int hour = utc.toUTC ().time ().hour ();
+  double c = 0., d = 0., q = 0.;
+  for (int off = -1; off <= 1; ++off) {
+    auto it = h.constFind (history_key (band, (hour + off + 24) % 24));
+    if (it == h.constEnd ()) continue;
+    double w = off == 0 ? 1. : 0.5;
+    c += w * it->cycles; d += w * it->decodes; q += w * it->qsos;
+  }
+  if (cycles) *cycles = c;
+  if (c < kHistoryMinCycles) return false;
+  decodes = d / c;
+  qsos_per_hour = q / c * kCyclesPerHour;
+  return true;
+}
+
 QList<BandScore> score_bands (QList<QString> const& bands, QString const& grid,
                               QDateTime const& utc, Solar const& solar,
-                              QHash<QString, Observed> const& observed)
+                              QHash<QString, Observed> const& observed,
+                              History const* history)
 {
   QList<BandScore> out;
   double lat = 0., lon = 0.;
@@ -209,6 +264,16 @@ QList<BandScore> score_bands (QList<QString> const& bands, QString const& grid,
     s.band = b;
     QString why;
     s.predicted = predicted_openness (b, elev, month, lat, solar, &why);
+    // Past days at this hour correct the textbook prediction for this
+    // station: on 12-13/14 the planner tried 20 m and 30 m at night every
+    // two hours, finding both dead every time (23 of 49 hops undone).
+    double hd = 0., hq = 0.;
+    if (history && history_at (*history, b, utc, hd, hq)) {
+      double hist = 0.6 * clamp01 (hd / ref) + 0.4 * clamp01 (hq / 2.);
+      s.predicted = 0.4 * s.predicted + 0.6 * hist;
+      why += QString ("; usually %1 decodes/cycle, %2 QSOs/h at this hour")
+               .arg (hd, 0, 'f', 1).arg (hq, 0, 'f', 1);
+    }
     Observed o = observed.value (b);
     s.observed = observed_activity (o, now);
     s.answer = answer_rate (o, now);

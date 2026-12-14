@@ -55,9 +55,27 @@ namespace BandPlanner
   // recent calls to say. `calls` receives the decayed call count.
   double answer_rate (Observed const& o, qint64 now_ms, double * calls = nullptr);
 
+  // What this station heard on one band at one UTC hour, over past days.
+  // Sums decay with a one week half-life so the history follows the season.
+  struct HourStat {
+    double cycles = 0.;     // RX cycles observed
+    double decodes = 0.;    // decodes summed over those cycles
+    double qsos = 0.;       // QSOs logged
+    qint64 last_ms = 0;     // when the sums were last decayed
+  };
+  // Keyed by history_key (band, hour).
+  using History = QHash<QString, HourStat>;
+  QString history_key (QString const& band, int utc_hour);
+  void note_history (History & h, QString const& band, QDateTime const& utc, int decodes);
+  void note_history_qso (History & h, QString const& band, QDateTime const& utc);
+  // What this hour usually looks like on `band`, from the hour itself and
+  // half-weighted neighbors. False when there are too few cycles to say.
+  bool history_at (History const& h, QString const& band, QDateTime const& utc,
+                   double & decodes, double & qsos_per_hour, double * cycles = nullptr);
+
   struct BandScore {
     QString band;
-    double predicted = 0.;  // 0..1 from sun/solar model
+    double predicted = 0.;  // 0..1 from sun/solar model, corrected by history
     double observed = -1.;  // 0..1 from recent decodes, -1 if no fresh data
     double decodes = -1.;   // average decodes/cycle behind "observed", -1 if none
     double answer = -1.;    // fraction of our calls answered here, -1 if unknown
@@ -83,7 +101,8 @@ namespace BandPlanner
   // Scores every band in `bands`.
   QList<BandScore> score_bands (QList<QString> const& bands, QString const& grid,
                                 QDateTime const& utc, Solar const& solar,
-                                QHash<QString, Observed> const& observed);
+                                QHash<QString, Observed> const& observed,
+                                History const* history = nullptr);
 
   struct HopPolicy {
     int min_dwell_min = 15;        // stay at least this long on a band

@@ -707,6 +707,7 @@ private:
   SolarFeed * m_solarFeed = nullptr;
   QHash<QString, BandPlanner::Observed> m_bandObserved;  // per band, kept across restarts
   qint64 m_bandObservedSavedMs = 0;
+  BandPlanner::History m_bandHistory;  // per band and UTC hour, across days
   qint64 m_bandArrivedMs = 0;        // when we arrived on m_currentBand
   bool m_cycleToMe = false;          // this RX cycle had a message to us
   // Passive mode calls nearly every cycle, so it never hears stations that

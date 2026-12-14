@@ -4198,6 +4198,7 @@ void MainWindow::note_band_cycle(int decodes)
   o.avg_decodes = o.cycles == 0 ? decodes : 0.8 * o.avg_decodes + 0.2 * decodes;
   ++o.cycles;
   o.last_ms = now;
+  BandPlanner::note_history(m_bandHistory, m_currentBand, m_jtdxtime->currentDateTimeUtc2(), decodes);
   if (now - m_bandObservedSavedMs > 120000) save_band_observed();
 }
 
@@ -4221,8 +4222,20 @@ void MainWindow::save_band_observed()
     root.insert(it.key(), b);
   }
   QFile f(dir + "/band_observed.json");
-  if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate)) return;
-  f.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+  if (f.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    f.write(QJsonDocument(root).toJson(QJsonDocument::Compact));
+  QJsonObject hist;
+  for (auto it = m_bandHistory.constBegin(); it != m_bandHistory.constEnd(); ++it) {
+    QJsonObject b;
+    b.insert("cycles", it->cycles);
+    b.insert("decodes", it->decodes);
+    b.insert("qsos", it->qsos);
+    b.insert("last_ms", QJsonValue(qint64(it->last_ms)));
+    hist.insert(it.key(), b);
+  }
+  QFile h(dir + "/band_history.json");
+  if (h.open(QIODevice::WriteOnly | QIODevice::Truncate))
+    h.write(QJsonDocument(hist).toJson(QJsonDocument::Compact));
 }
 
 void MainWindow::load_band_observed()
@@ -4242,6 +4255,19 @@ void MainWindow::load_band_observed()
     o.calls_ms = qint64(b.value("calls_ms").toDouble());
     m_bandObserved.insert(it.key(), o);   // stale entries age out in the planner
   }
+  QFile h(dir + "/band_history.json");
+  if (!h.open(QIODevice::ReadOnly)) return;
+  QJsonObject hist = QJsonDocument::fromJson(h.readAll()).object();
+  for (auto it = hist.constBegin(); it != hist.constEnd(); ++it) {
+    QJsonObject b = it.value().toObject();
+    BandPlanner::HourStat s;
+    s.cycles = b.value("cycles").toDouble();
+    s.decodes = b.value("decodes").toDouble();
+    s.qsos = b.value("qsos").toDouble();
+    s.last_ms = qint64(b.value("last_ms").toDouble());
+    m_bandHistory.insert(it.key(), s);
+  }
+  writeToALLTXT(QString("Band history: %1 band-hours loaded").arg(m_bandHistory.size()));
 }
 
 void MainWindow::refresh_audio_output_device()
@@ -4305,7 +4331,7 @@ void MainWindow::auto_band_tick()
     bands << m_currentBand;
   }
   auto scores = BandPlanner::score_bands(bands, m_config.my_grid(), m_jtdxtime->currentDateTimeUtc2(),
-                                         m_solarFeed->solar(), m_bandObserved);
+                                         m_solarFeed->solar(), m_bandObserved, &m_bandHistory);
   qint64 tr_ms = qint64(m_TRperiod * 1000.);
   // Mid-QSO we transmit at least every other cycle, so a recent TX means
   // a contact may still be open (waiting for RR73/73 or a retry).
@@ -8403,6 +8429,10 @@ void MainWindow::acceptQSO2(QDateTime const& QSO_date_off, QString const& call, 
   if (m_config.clear_DX () && !logClearDXTimer.isActive() && !m_autoTx && !m_autoseq) logClearDXTimer.start ((qAbs(int(m_TRperiod)-m_nseq))*1000);
   countQSOs ();
   writeToALLTXT("QSO logged: " + m_lastloggedcall);
+  if (!m_currentBand.isEmpty()) {
+    BandPlanner::note_history_qso(m_bandHistory, m_currentBand, m_jtdxtime->currentDateTimeUtc2());
+    save_band_observed();
+  }
   setLastLogdLabel();
 //clean up wanted call from window/list if QSO with this call is logged in
   if(ui->cbClearCallsign->isChecked ()) {

@@ -506,6 +506,39 @@ static void test_band_planner ()
     CHECK (sd.value (0).answer == 0.);
   }
 
+  // Per-hour history: 30 m always dead at 03Z on past nights loses to 40 m
+  // even though the textbook calls it an all-day band (12-13/14: tried and
+  // found dead every two hours).
+  {
+    Solar sun; sun.valid = true; sun.sfi = 110.; sun.kp = 1.;
+    QDateTime n3 (QDate (2026, 12, 15), QTime (3, 10), Qt::UTC);
+    History h;
+    for (int day = 1; day <= 2; ++day) {
+      QDateTime t = n3.addDays (-day);
+      for (int i = 0; i < 60; ++i) {
+        note_history (h, "30m", t.addSecs (i * 30), 0);
+        note_history (h, "40m", t.addSecs (i * 30), 12);
+      }
+      note_history_qso (h, "40m", t);
+    }
+    double d = 0, q = 0, c = 0;
+    CHECK (history_at (h, "30m", n3, d, q, &c));
+    CHECK (d < 0.01 && c > 100.);
+    CHECK (history_at (h, "40m", n3, d, q));
+    CHECK (d > 11.9 && q > 0.5);
+    CHECK (!history_at (h, "20m", n3, d, q));                 // nothing recorded
+    CHECK (!history_at (h, "30m", n3.addSecs (6 * 3600), d, q));   // other hour
+    auto plain = score_bands ({"30m", "40m"}, "FM14bg", n3, sun, {});
+    auto learned = score_bands ({"30m", "40m"}, "FM14bg", n3, sun, {}, &h);
+    CHECK (learned.value (0).score < plain.value (0).score - 0.2);
+    CHECK (learned.value (0).score < learned.value (1).score);
+    CHECK (learned.value (0).reason.contains ("usually 0.0 decodes/cycle"));
+    // Old history fades: a week later it counts half.
+    History aged = h;
+    note_history (aged, "30m", n3.addDays (7), 0);
+    CHECK (aged.value (history_key ("30m", 3)).cycles < 0.6 * h.value (history_key ("30m", 3)).cycles + 1.5);
+  }
+
   // NOAA parsers (formats as served in December 2026, plus the older Kp array form).
   double sfi = 0, kp = -1;
   CHECK (parse_f107 (R"([{"time_tag":"2026-12-08T17:00:00","frequency":2800,"flux":121.0},
