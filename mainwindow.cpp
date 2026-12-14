@@ -4801,6 +4801,14 @@ void MainWindow::update_candidate_panel()
     if (a.last_heard_ms != b.last_heard_ms) return a.last_heard_ms > b.last_heard_ms;
     return a.call < b.call;
   });
+  m_rxTopCalls.clear();
+  m_rxTopMinScore = 1 << 30;
+  for (auto const& c : rows) {
+    if (c.cooldown_until_ms > now || c.busy_with_other) continue;
+    m_rxTopCalls.insert(Radio::base_callsign(c.call));
+    m_rxTopMinScore = qMin(m_rxTopMinScore, c.score);
+    if (m_rxTopCalls.size() >= 3) break;
+  }
 
   ui->candidateTable->setUpdatesEnabled(false);
   // Set up columns once.
@@ -6087,14 +6095,18 @@ void MainWindow::readFromStdout()                             //readFromStdout
       // regardless of frequency — we want to see the full conversation in the
       // Rx Frequency window even if their TX freq drifts off our RX or someone
       // else mentions them. Match either the sender (deCall) or target call.
+      // Whole callsigns only: working K1AB must not pull in K1ABC.
       bool involvesDX = false;
       if (!m_hisCall.isEmpty()) {
         QString dxBase = Radio::base_callsign(m_hisCall);
-        if (!dxBase.isEmpty() &&
-            (Radio::base_callsign(deCall) == dxBase ||
-             Radio::base_callsign(decodedtext.call()) == dxBase ||
-             decodedtextmsg.contains(dxBase))) {
-          involvesDX = true;
+        if (!dxBase.isEmpty()) {
+          if (Radio::base_callsign(deCall) == dxBase ||
+              Radio::base_callsign(decodedtext.call()) == dxBase) involvesDX = true;
+          for (QString w : decodedtextmsg.split(' ', SkipEmptyParts)) {
+            if (involvesDX) break;
+            w.remove('<').remove('>');
+            if (Radio::base_callsign(w) == dxBase) involvesDX = true;
+          }
         }
       }
       // In passive mode, include CQs in the Rx Frequency window whenever
@@ -6108,12 +6120,24 @@ void MainWindow::readFromStdout()                             //readFromStdout
       if (m_passiveMode) {
         bool isCq = decodedtextmsg.startsWith("CQ ") || decodedtextmsg.contains(" CQ ");
         bool inActiveQSO = m_status >= QsoHistory::RREPORT && m_status < QsoHistory::FIN;
-        if (isCq && !inActiveQSO) isCqInPassive = true;
+        // Only the CQs of the next few stations we would call, not the
+        // whole band: the left window already shows every CQ.
+        QString cqBase = Radio::base_callsign(deCall);
+        bool nearTop = m_rxTopCalls.contains(cqBase);
+        if (!nearTop && m_passiveCandidates.contains(cqBase)) {
+          PassiveCandidate const& pc = m_passiveCandidates[cqBase];
+          nearTop = pc.cooldown_until_ms <= m_jtdxtime->currentMSecsSinceEpoch2()
+                    && !pc.worked_before_band_mode && pc.score >= m_rxTopMinScore;
+        }
+        if (isCq && !inActiveQSO && nearTop) isCqInPassive = true;
       }
       if (qAbs(decodedtext.frequencyOffset() - m_wideGraph->rxFreq()) <= 10 || (m_showMyCallMsgRxWindow && mycallinmsg) || bcontent || bdxcall73 || (m_showWantedCallRxWindow && notified & 8) || cooldownBreakthrough || involvesDX || isCqInPassive) {
 
         if(m_bypassRxfFilters || dec_data.params.nagain==1 || dec_data.params.nagainfil==1) 
 			bypassRxfFilters = true;
+        // Our own QSO is never hidden by the band-activity filters
+        // (worked-before, continent, callsign lists).
+        if (involvesDX || mycallinmsg || cooldownBreakthrough) bypassRxfFilters = true;
 
         // This msg is within 10 hertz of our tuned frequency
 

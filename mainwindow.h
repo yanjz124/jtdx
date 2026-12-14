@@ -664,6 +664,10 @@ private:
   void passive_refresh_award_needs ();
   void award_spot_tick ();
   QHash<QString, PassiveCandidate> m_passiveCandidates;
+  // The next few stations passive mode would call (queue top, not on
+  // cooldown): only their CQs go to the Rx Frequency window.
+  QSet<QString> m_rxTopCalls;
+  int m_rxTopMinScore = 1 << 30;
   // Fast pace: fewer calls per station while others are waiting.
   bool m_paceActive = false;     // the last budget was cut by fast pace
   bool m_paceLoggedOn = false;   // last logged state
