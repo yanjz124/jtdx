@@ -644,6 +644,9 @@ private:
   QHash<QString, qint64> m_passiveCooldown;  // callsign -> cooldown expiry timestamp (ms)
   QHash<QString, int> m_passiveCooldownStrikes;  // callsign -> consecutive cooldowns (exponential backoff)
   QHash<QString, qint64> m_passiveStrikeMs;      // callsign -> when the last strike was given (ms)
+  // Latest period (seconds of day) in which each station's last message
+  // was to us, or -1 when its last message went to someone else.
+  QHash<QString, int> m_lastToUs;
   QHash<QString, qint64> m_rr73GaveUp;           // callsign -> when we stopped resending RR73 (ms)
   AwardNeeds m_awardNeeds;                 // award_needs.json from tools/wavelog_needs_sync.py
   qint64 m_awardNeedsChecked = 0;          // last time the file was looked at (ms)

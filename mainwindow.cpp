@@ -5098,6 +5098,13 @@ void MainWindow::process_Auto()
                         || cur == QsoHistory::SCQ || cur == QsoHistory::SCALL || cur == QsoHistory::SREPORT;
     if (stillCalling) {
       QString caller = m_qsoHistory.fresh_caller(hisCall);
+      // Only if its latest message was to us: on 12-14 at 21:00Z KC8LKV,
+      // already logged, sent RR73 to another station and JTDX dropped
+      // VE3CVL to answer it, because the history still held its R-report.
+      if (!caller.isEmpty() && m_lastToUs.value(Radio::base_callsign(caller), -1) < 0) {
+        writeToALLTXT(QString("Passive mode: %1 not switched to, its last message was to another station").arg(caller));
+        caller.clear();
+      }
       if (!caller.isEmpty() && !m_passiveCooldown.contains(caller)) {
         writeToALLTXT(QString("Passive mode: %1 is answering us, switching from %2").arg(caller).arg(hisCall));
         update_autoseq_status(tr("%1 answered, switching from %2").arg(caller).arg(hisCall));
@@ -5980,6 +5987,8 @@ void MainWindow::readFromStdout()                             //readFromStdout
       QString deCall="";
       QString grid="";
       decodedtext.deCallAndGrid(/*out*/deCall,grid);
+      if (!deCall.isEmpty() && !decodedtext.isDebug())
+        m_lastToUs[Radio::base_callsign(deCall)] = mycallinmsg ? int(decodedtext.timeInSeconds()) : -1;
       // Update the station behavior tracker BEFORE any selection happens —
       // we want the latest signal data available to whatever runs next.
       if (!deCall.isEmpty()) {
