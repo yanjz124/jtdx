@@ -553,6 +553,14 @@ static void test_band_planner ()
     // at an hour is tried again weeks later.
     CHECK (history_at (h, "30m", n3.addDays (14), d, q, &c) && c < 0.3 * 120.);
     CHECK (!history_at (h, "30m", n3.addDays (42), d, q));
+    // One QSO in a short visit does not make a 3 QSOs/h band.
+    {
+      History lucky;
+      for (int i = 0; i < 19; ++i) note_history (lucky, "30m", n3.addDays (-1).addSecs (i * 30), 1);
+      note_history_qso (lucky, "30m", n3.addDays (-1));
+      CHECK (history_at (lucky, "30m", n3, d, q));
+      CHECK (q < 1.);
+    }
     // Old history fades: a week later it counts half.
     History aged = h;
     note_history (aged, "30m", n3.addDays (7), 0);

@@ -243,7 +243,10 @@ bool history_at (History const& h, QString const& band, QDateTime const& utc,
   if (cycles) *cycles = c;
   if (c < kHistoryMinCycles) return false;
   decodes = d / c;
-  qsos_per_hour = q / c * kCyclesPerHour;
+  // One lucky QSO in a few minutes of listening is not a rate: add an hour
+  // of quiet listening before dividing (12-15: one 30 m QSO in 19 cycles at
+  // 11Z read as 3 QSOs/h and drew hops to a dead band at 06, 10 and 11Z).
+  qsos_per_hour = q / (c + kCyclesPerHour) * kCyclesPerHour;
   return true;
 }
 
