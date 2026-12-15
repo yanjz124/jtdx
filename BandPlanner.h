@@ -79,6 +79,7 @@ namespace BandPlanner
     double observed = -1.;  // 0..1 from recent decodes, -1 if no fresh data
     double decodes = -1.;   // average decodes/cycle behind "observed", -1 if none
     double answer = -1.;    // fraction of our calls answered here, -1 if unknown
+    double hist_qsos = -1.; // QSOs/h this station usually makes here at this hour, -1 if unknown
     double score = 0.;      // blended 0..1
     QString reason;
   };
@@ -119,6 +120,12 @@ namespace BandPlanner
     // 2026-12-13 at 06:51Z the planner left 40 m for 17 m, closed at night.
     double deaf_min_score = 0.3;           // this many calls in a row with no reply
                                    // (about 45 min) make a band "deaf"
+    // A busy band that does not answer is still left only for a band with a
+    // record of QSOs: one this station usually makes QSOs on at this hour,
+    // or one that answered us lately. On 12-15 at 16:56Z and 18:15Z the
+    // planner left a busy 20 m for 30 m and 40 m, found both quiet, and came
+    // back 15 and 7 min later; staying on 20 m made QSOs at 17:20 and 18:57.
+    double deaf_min_qsos = 0.5;            // QSOs/h at this hour, from history
   };
 
   // Returns the band to switch to, or an empty string to stay.

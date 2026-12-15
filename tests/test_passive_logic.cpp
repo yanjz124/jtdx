@@ -441,7 +441,7 @@ static void test_band_planner ()
   // 2026-12-11 22Z-04Z: 40 m was busy (16 decodes/cycle) and never answered.
   {
     BandScore b40; b40.band = "40m"; b40.score = 0.68; b40.decodes = 16.; b40.answer = 0.;
-    BandScore b30; b30.band = "30m"; b30.score = 0.50;
+    BandScore b30; b30.band = "30m"; b30.score = 0.50; b30.hist_qsos = 1.0;
     BandScore b20; b20.band = "20m"; b20.score = 0.45; b20.decodes = 1.;   // dead
     QList<BandScore> ev {b40, b30, b20};
     Observed here; here.cycles = 50; here.avg_decodes = 16.; here.unanswered = 95;
@@ -453,8 +453,22 @@ static void test_band_planner ()
     ev[1].answer = 0.; ev[1].decodes = 6.;                                     // 30 m deaf too
     CHECK (decide_hop ("40m", ev, 60, false, here, pol, &why).isEmpty ());
     CHECK (why.contains ("every other band"));
+    // 12-15 16:56Z and 18:15Z: a busy 20 m that did not answer was left for
+    // 30 m and 40 m with no QSOs at that hour, both quiet. Stay instead.
+    {
+      BandScore d20; d20.band = "20m"; d20.score = 0.6; d20.decodes = 8.; d20.answer = 0.01;
+      BandScore q30; q30.band = "30m"; q30.score = 0.5; q30.hist_qsos = 0.4;
+      BandScore q40; q40.band = "40m"; q40.score = 0.45;                     // no history
+      Observed h20; h20.cycles = 100; h20.avg_decodes = 8.; h20.unanswered = 91;
+      CHECK (decide_hop ("20m", {d20, q30, q40}, 60, false, h20, pol, &why).isEmpty ());
+      CHECK (why.contains ("no other band has made QSOs"));
+      q30.hist_qsos = 1.5;                                                   // a QSO band
+      CHECK (decide_hop ("20m", {d20, q30, q40}, 60, false, h20, pol, &why) == "30m");
+      q30.hist_qsos = -1.; q30.answer = 0.05; q30.decodes = 4.;              // answered lately
+      CHECK (decide_hop ("20m", {d20, q30, q40}, 60, false, h20, pol, &why) == "30m");
+    }
     // 2026-12-13 06:51Z: the only band left was 17 m, closed at night.
-    BandScore b17; b17.band = "17m"; b17.score = 0.12;
+    BandScore b17; b17.band = "17m"; b17.score = 0.12; b17.hist_qsos = 1.0;
     QList<BandScore> night {b40, b17};
     CHECK (decide_hop ("40m", night, 60, false, here, pol, &why).isEmpty ());
     CHECK (why.contains ("no other band looks open"));

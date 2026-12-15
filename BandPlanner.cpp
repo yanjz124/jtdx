@@ -290,6 +290,7 @@ QList<BandScore> score_bands (QList<QString> const& bands, QString const& grid,
       double cap = (hd < 1. && hq < 0.1) ? 0.9 : 0.6;
       double hw = cap * qMin (1., hc / kHistoryFullCycles);
       s.predicted = (1. - hw) * s.predicted + hw * hist;
+      s.hist_qsos = hq;
       why += QString ("; usually %1 decodes/cycle, %2 QSOs/h at this hour")
                .arg (hd, 0, 'f', 1).arg (hq, 0, 'f', 1);
     }
@@ -361,14 +362,24 @@ QString decide_hop (QString const& current, QList<BandScore> const& scores,
   };
   BandScore const* best = nullptr;
   BandScore const* skipped = nullptr;
+  BandScore const* unproven = nullptr;
   for (auto const& s : scores) {
     // A deaf band is not a choice while anything else is.
     if (deaf && s.band == current) continue;
+    if (deaf && s.hist_qsos < policy.deaf_min_qsos && s.answer < policy.proven_rate) {
+      if (!known_worse (s) && (!unproven || s.score > unproven->score)) unproven = &s;
+      continue;
+    }
     if (known_worse (s)) {
       if (!skipped || s.score > skipped->score) skipped = &s;
       continue;
     }
     if (!best || s.score > best->score) best = &s;
+  }
+  if (deaf && !best && unproven) {
+    say (QString ("%1 does not answer, but no other band has made QSOs at this hour (best: %2, %3)")
+         .arg (current).arg (unproven->band).arg (unproven->score, 0, 'f', 2));
+    return {};
   }
   if (deaf && !best) {
     say (QString ("%1 does not answer, but every other band is dead or does not answer either").arg (current));
