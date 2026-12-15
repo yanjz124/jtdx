@@ -523,7 +523,7 @@ static void test_band_planner ()
     }
     double d = 0, q = 0, c = 0;
     CHECK (history_at (h, "30m", n3, d, q, &c));
-    CHECK (d < 0.01 && c > 100.);
+    CHECK (d < 0.01 && c > 80.);
     CHECK (history_at (h, "40m", n3, d, q));
     CHECK (d > 11.9 && q > 0.5);
     CHECK (!history_at (h, "20m", n3, d, q));                 // nothing recorded
@@ -546,6 +546,13 @@ static void test_band_planner ()
       for (int i = 0; i < 4; ++i) note_history (tiny, "20m", n3.addSecs (-60 - i * 30), 0);
       CHECK (!history_at (tiny, "20m", n3, d, q));
     }
+    // A band dead at this hour on past days scores near zero, so it cannot
+    // pass the 0.3 needed to leave a deaf band (12-15 09:03Z, 40 -> 20 m).
+    CHECK (learned.value (0).score < 0.15);
+    // History nobody refreshes fades on reading too, so a band ruled out
+    // at an hour is tried again weeks later.
+    CHECK (history_at (h, "30m", n3.addDays (14), d, q, &c) && c < 0.3 * 120.);
+    CHECK (!history_at (h, "30m", n3.addDays (42), d, q));
     // Old history fades: a week later it counts half.
     History aged = h;
     note_history (aged, "30m", n3.addDays (7), 0);

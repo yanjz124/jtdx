@@ -233,6 +233,11 @@ bool history_at (History const& h, QString const& band, QDateTime const& utc,
     auto it = h.constFind (history_key (band, (hour + off + 24) % 24));
     if (it == h.constEnd ()) continue;
     double w = off == 0 ? 1. : 0.5;
+    // Age what was not refreshed, so a band ruled out at an hour gets
+    // tried again after a few weeks instead of staying ruled out forever.
+    qint64 now = utc.toMSecsSinceEpoch ();
+    if (it->last_ms > 0 && now > it->last_ms)
+      w *= std::pow (0.5, (now - it->last_ms) / kHistoryHalfLifeMs);
     c += w * it->cycles; d += w * it->decodes; q += w * it->qsos;
   }
   if (cycles) *cycles = c;
@@ -275,7 +280,12 @@ QList<BandScore> score_bands (QList<QString> const& bands, QString const& grid,
     double hd = 0., hq = 0., hc = 0.;
     if (history && history_at (*history, b, utc, hd, hq, &hc)) {
       double hist = 0.6 * clamp01 (hd / ref) + 0.4 * clamp01 (hq / 2.);
-      double hw = 0.6 * qMin (1., hc / kHistoryFullCycles);
+      // A band that has been dead at this hour on past days stays dead
+      // whatever the textbook says: at 09:03Z on 12-15 the planner left 40 m
+      // for 20 m, which the history had at 0.0 decodes and 0.0 QSOs/h,
+      // because the prediction still carried 40% of the score.
+      double cap = (hd < 1. && hq < 0.1) ? 0.9 : 0.6;
+      double hw = cap * qMin (1., hc / kHistoryFullCycles);
       s.predicted = (1. - hw) * s.predicted + hw * hist;
       why += QString ("; usually %1 decodes/cycle, %2 QSOs/h at this hour")
                .arg (hd, 0, 'f', 1).arg (hq, 0, 'f', 1);
