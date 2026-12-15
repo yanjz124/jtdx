@@ -533,6 +533,19 @@ static void test_band_planner ()
     CHECK (learned.value (0).score < plain.value (0).score - 0.2);
     CHECK (learned.value (0).score < learned.value (1).score);
     CHECK (learned.value (0).reason.contains ("usually 0.0 decodes/cycle"));
+    // A short failed try counts too: 12-15 03:09Z, 31 cycles of 20 m at 0.0
+    // decodes were ignored and the planner left 40 m for it again.
+    {
+      History few;
+      for (int i = 0; i < 16; ++i) note_history (few, "20m", n3.addDays (-1).addSecs (i * 30), 0);
+      CHECK (history_at (few, "20m", n3, d, q, &c));
+      auto p20 = score_bands ({"20m"}, "FM14bg", n3, sun, {});
+      auto l20 = score_bands ({"20m"}, "FM14bg", n3, sun, {}, &few);
+      CHECK (l20.value (0).score < p20.value (0).score - 0.05);
+      History tiny;
+      for (int i = 0; i < 4; ++i) note_history (tiny, "20m", n3.addSecs (-60 - i * 30), 0);
+      CHECK (!history_at (tiny, "20m", n3, d, q));
+    }
     // Old history fades: a week later it counts half.
     History aged = h;
     note_history (aged, "30m", n3.addDays (7), 0);

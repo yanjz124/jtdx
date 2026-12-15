@@ -191,7 +191,12 @@ QString history_key (QString const& band, int utc_hour)
 namespace
 {
   constexpr double kHistoryHalfLifeMs = 7. * 24. * 3600000.;
-  constexpr double kHistoryMinCycles = 40.;   // about 10 min of listening
+  // A failed try on a dead band lasts about 6 min and leaves only ~12 RX
+  // cycles, so a few are enough to use; full weight comes at kHistoryFullCycles.
+  // (12-15 03:09Z: 31 cycles of 20 m at 0.0 decodes were ignored under a
+  // flat 40-cycle minimum and the planner hopped 40 -> 20 m again.)
+  constexpr double kHistoryMinCycles = 8.;
+  constexpr double kHistoryFullCycles = 40.;
   constexpr double kCyclesPerHour = 120.;     // RX cycles in an hour of passive mode
 
   HourStat & decayed (History & h, QString const& band, QDateTime const& utc)
@@ -267,10 +272,11 @@ QList<BandScore> score_bands (QList<QString> const& bands, QString const& grid,
     // Past days at this hour correct the textbook prediction for this
     // station: on 12-13/14 the planner tried 20 m and 30 m at night every
     // two hours, finding both dead every time (23 of 49 hops undone).
-    double hd = 0., hq = 0.;
-    if (history && history_at (*history, b, utc, hd, hq)) {
+    double hd = 0., hq = 0., hc = 0.;
+    if (history && history_at (*history, b, utc, hd, hq, &hc)) {
       double hist = 0.6 * clamp01 (hd / ref) + 0.4 * clamp01 (hq / 2.);
-      s.predicted = 0.4 * s.predicted + 0.6 * hist;
+      double hw = 0.6 * qMin (1., hc / kHistoryFullCycles);
+      s.predicted = (1. - hw) * s.predicted + hw * hist;
       why += QString ("; usually %1 decodes/cycle, %2 QSOs/h at this hour")
                .arg (hd, 0, 'f', 1).arg (hq, 0, 'f', 1);
     }
