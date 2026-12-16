@@ -80,6 +80,7 @@ namespace BandPlanner
     double decodes = -1.;   // average decodes/cycle behind "observed", -1 if none
     double answer = -1.;    // fraction of our calls answered here, -1 if unknown
     double hist_qsos = -1.; // QSOs/h this station usually makes here at this hour, -1 if unknown
+    double hist_decodes = -1.; // decodes/cycle usually heard here at this hour, -1 if unknown
     double score = 0.;      // blended 0..1
     QString reason;
   };

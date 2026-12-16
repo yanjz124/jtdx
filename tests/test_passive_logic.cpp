@@ -467,6 +467,24 @@ static void test_band_planner ()
       q30.hist_qsos = -1.; q30.answer = 0.05; q30.decodes = 4.;              // answered lately
       CHECK (decide_hop ("20m", {d20, q30, q40}, 60, false, h20, pol, &why) == "30m");
     }
+    // 12-16 07:38Z and 11:46Z: 30 m, usually dead at that hour, was tried
+    // from a dead and from a deaf 40 m. A usually-open band is still fine.
+    {
+      BandScore f40; f40.band = "40m"; f40.score = 0.3; f40.decodes = 1.8;
+      BandScore u30; u30.band = "30m"; u30.score = 0.5; u30.hist_decodes = 0.7; u30.hist_qsos = 0.3;
+      Observed h40; h40.cycles = 50; h40.avg_decodes = 1.8;
+      CHECK (decide_hop ("40m", {f40, u30}, 60, false, h40, pol, &why).isEmpty ());
+      u30.hist_decodes = 1.5;                                                // still under 2: usually dead
+      CHECK (decide_hop ("40m", {f40, u30}, 60, false, h40, pol, &why).isEmpty ());
+      u30.hist_decodes = 4.0;                                                // usually open
+      CHECK (decide_hop ("40m", {f40, u30}, 60, false, h40, pol, &why) == "30m");
+      BandScore d40; d40.band = "40m"; d40.score = 0.6; d40.decodes = 5.; d40.answer = 0.01;
+      Observed deaf40; deaf40.cycles = 100; deaf40.avg_decodes = 5.; deaf40.unanswered = 91;
+      u30.hist_decodes = 1.3; u30.hist_qsos = 0.8;                           // a QSO once, but dead
+      CHECK (decide_hop ("40m", {d40, u30}, 60, false, deaf40, pol, &why).isEmpty ());
+      u30.decodes = 6.;                                                      // heard busy lately: the reading wins
+      CHECK (decide_hop ("40m", {d40, u30}, 60, false, deaf40, pol, &why) == "30m");
+    }
     // 2026-12-13 06:51Z: the only band left was 17 m, closed at night.
     BandScore b17; b17.band = "17m"; b17.score = 0.12; b17.hist_qsos = 1.0;
     QList<BandScore> night {b40, b17};

@@ -291,6 +291,7 @@ QList<BandScore> score_bands (QList<QString> const& bands, QString const& grid,
       double hw = cap * qMin (1., hc / kHistoryFullCycles);
       s.predicted = (1. - hw) * s.predicted + hw * hist;
       s.hist_qsos = hq;
+      s.hist_decodes = hd;
       why += QString ("; usually %1 decodes/cycle, %2 QSOs/h at this hour")
                .arg (hd, 0, 'f', 1).arg (hq, 0, 'f', 1);
     }
@@ -351,6 +352,15 @@ QString decide_hop (QString const& current, QList<BandScore> const& scores,
   // planner rotated between dead bands all night.
   auto known_worse = [&] (BandScore const& s) {
     if (s.band == current) return false;
+    // Not heard lately: past days at this hour stand in for a reading. A
+    // band usually dead at this hour is not worth a hop, nor, from a dead
+    // band, one usually quieter than what we hear here now (12-16: 40 -> 30 m
+    // at 07:38Z and 11:46Z, 30 m usually 0.7 and 1.3 decodes/cycle, both
+    // dead on arrival and left 7-8 min later).
+    if (s.decodes < 0. && s.hist_decodes >= 0.) {
+      if (s.hist_decodes < policy.dead_decodes) return true;
+      if (dead && s.hist_decodes <= here.avg_decodes) return true;
+    }
     bool s_dead = s.decodes >= 0. && s.decodes < policy.dead_decodes;
     bool s_deaf = s.answer >= 0. && s.answer < kDeafRate;
     // From a dead band, anything busier is worth a try, deaf or not.
