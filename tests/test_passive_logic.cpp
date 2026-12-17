@@ -511,6 +511,22 @@ static void test_band_planner ()
     Observed dead30; dead30.cycles = 10; dead30.avg_decodes = 0.2;
     CHECK (decide_hop ("30m", from30, 7, false, dead30, pol, &why) == "40m");
 
+    // 12-16/17 23:59Z-00:57Z: five hops between dead bands, each to one heard
+    // a little less dead 9-40 min before. Stay; a band found dead over an
+    // hour ago, or one heard open, is still worth a try.
+    {
+      BandScore n30; n30.band = "30m"; n30.score = 0.3; n30.decodes = 0.8; n30.age_min = 0.;
+      BandScore n40; n40.band = "40m"; n40.score = 0.6; n40.decodes = 1.3; n40.age_min = 40.;
+      BandScore n20; n20.band = "20m"; n20.score = 0.5; n20.decodes = 0.9; n20.age_min = 9.;
+      Observed h30; h30.cycles = 20; h30.avg_decodes = 0.8;
+      CHECK (decide_hop ("30m", {n30, n40, n20}, 10, false, h30, pol, &why).isEmpty ());
+      CHECK (why.contains ("no better"));
+      n40.age_min = 70.;                                                     // found dead long ago
+      CHECK (decide_hop ("30m", {n30, n40, n20}, 10, false, h30, pol, &why) == "40m");
+      n40.age_min = 20.; n40.decodes = 3.0;                                  // heard open lately
+      CHECK (decide_hop ("30m", {n30, n40, n20}, 10, false, h30, pol, &why) == "40m");
+    }
+
     // A quieter band that answers is not "worse" than a busy one that does not.
     BandScore q40 = b40; q40.score = 0.55; q40.answer = 0.02;
     BandScore q20; q20.band = "20m"; q20.score = 0.80; q20.decodes = 8.; q20.answer = 0.12;

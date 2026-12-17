@@ -78,6 +78,7 @@ namespace BandPlanner
     double predicted = 0.;  // 0..1 from sun/solar model, corrected by history
     double observed = -1.;  // 0..1 from recent decodes, -1 if no fresh data
     double decodes = -1.;   // average decodes/cycle behind "observed", -1 if none
+    double age_min = -1.;   // minutes since `decodes` was measured, -1 if none
     double answer = -1.;    // fraction of our calls answered here, -1 if unknown
     double hist_qsos = -1.; // QSOs/h this station usually makes here at this hour, -1 if unknown
     double hist_decodes = -1.; // decodes/cycle usually heard here at this hour, -1 if unknown
@@ -127,6 +128,11 @@ namespace BandPlanner
     // planner left a busy 20 m for 30 m and 40 m, found both quiet, and came
     // back 15 and 7 min later; staying on 20 m made QSOs at 17:20 and 18:57.
     double deaf_min_qsos = 0.5;            // QSOs/h at this hour, from history
+    // From a dead band, a band we found dead this recently is no better, even
+    // if it was a little less dead. On 12-16/17 between 23:59Z and 00:57Z the
+    // planner hopped 30 -> 40 -> 30 -> 20 -> 30 -> 40 m, each time to a band
+    // heard at 0.8-1.6 decodes/cycle 9-40 min before, with no QSO on any.
+    int dead_recheck_min = 60;
   };
 
   // Returns the band to switch to, or an empty string to stay.

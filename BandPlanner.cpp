@@ -300,6 +300,7 @@ QList<BandScore> score_bands (QList<QString> const& bands, QString const& grid,
     s.answer = answer_rate (o, now);
     if (s.observed >= 0.) {
       s.decodes = o.avg_decodes;
+      s.age_min = (now - o.last_ms) / 60000.;
       s.observed = clamp01 (o.avg_decodes / ref);
       // Half of what we measured is how busy the band is, half is whether
       // anyone there answers us. Busy but deaf scores like half busy.
@@ -363,8 +364,13 @@ QString decide_hop (QString const& current, QList<BandScore> const& scores,
     }
     bool s_dead = s.decodes >= 0. && s.decodes < policy.dead_decodes;
     bool s_deaf = s.answer >= 0. && s.answer < kDeafRate;
-    // From a dead band, anything busier is worth a try, deaf or not.
-    if (dead) return s.decodes >= 0. && s.decodes <= here.avg_decodes;
+    // From a dead band, anything busier is worth a try, deaf or not, but not
+    // a band we found dead within the hour: 1.3 beats 0.8 decodes/cycle only
+    // on paper.
+    if (dead) {
+      if (s_dead && s.age_min >= 0. && s.age_min < policy.dead_recheck_min) return true;
+      return s.decodes >= 0. && s.decodes <= here.avg_decodes;
+    }
     if (deaf) return s_dead || s_deaf;
     if (s_deaf) return true;
     bool answers_better = s.answer >= 0. && here_rate >= 0. && s.answer > here_rate;
