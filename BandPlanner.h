@@ -133,6 +133,15 @@ namespace BandPlanner
     // planner hopped 30 -> 40 -> 30 -> 20 -> 30 -> 40 m, each time to a band
     // heard at 0.8-1.6 decodes/cycle 9-40 min before, with no QSO on any.
     int dead_recheck_min = 60;
+    // ...unless it was clearly busier than here: on 12-17 at 12:46Z the rule
+    // kept the planner on a 10 m with no decodes at all rather than go back
+    // to a 40 m heard at 1.5 decodes/cycle 45 min before.
+    double dead_recheck_gain = 1.;         // decodes/cycle over here's
+    // From a dead band, a band never heard and with no history at this hour
+    // goes on the prediction alone, and only when the prediction says it is
+    // likely open. On 12-17 at 12:18-12:32Z, just after sunrise, the planner
+    // went 30 -> 15 -> 12 -> 10 m on predictions of 0.13, 0.06 and 0.03.
+    double dead_min_score = 0.3;
   };
 
   // Returns the band to switch to, or an empty string to stay.

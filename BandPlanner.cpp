@@ -368,7 +368,9 @@ QString decide_hop (QString const& current, QList<BandScore> const& scores,
     // a band we found dead within the hour: 1.3 beats 0.8 decodes/cycle only
     // on paper.
     if (dead) {
-      if (s_dead && s.age_min >= 0. && s.age_min < policy.dead_recheck_min) return true;
+      if (s_dead && s.age_min >= 0. && s.age_min < policy.dead_recheck_min
+          && s.decodes < here.avg_decodes + policy.dead_recheck_gain) return true;
+      if (s.decodes < 0. && s.hist_decodes < 0. && s.score < policy.dead_min_score) return true;
       return s.decodes >= 0. && s.decodes <= here.avg_decodes;
     }
     if (deaf) return s_dead || s_deaf;
@@ -412,10 +414,17 @@ QString decide_hop (QString const& current, QList<BandScore> const& scores,
     return best->band;
   }
   if (!best || best->band == current) {
-    if (skipped && (!cur || skipped->score > cur->score))
-      say (QString ("%1 was no better (%2 decodes/cycle) when last heard")
-           .arg (skipped->band).arg (skipped->decodes, 0, 'f', 1));
-    else
+    if (skipped && (!cur || skipped->score > cur->score)) {
+      if (skipped->decodes >= 0.)
+        say (QString ("%1 was no better (%2 decodes/cycle) when last heard")
+             .arg (skipped->band).arg (skipped->decodes, 0, 'f', 1));
+      else if (skipped->hist_decodes >= 0.)
+        say (QString ("%1 usually has only %2 decodes/cycle at this hour")
+             .arg (skipped->band).arg (skipped->hist_decodes, 0, 'f', 1));
+      else
+        say (QString ("%1 is not likely open yet (%2)")
+             .arg (skipped->band).arg (skipped->score, 0, 'f', 2));
+    } else
       say ("current band is the best choice");
     return {};
   }

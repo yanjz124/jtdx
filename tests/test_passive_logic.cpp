@@ -526,6 +526,29 @@ static void test_band_planner ()
       n40.age_min = 20.; n40.decodes = 3.0;                                  // heard open lately
       CHECK (decide_hop ("30m", {n30, n40, n20}, 10, false, h30, pol, &why) == "40m");
     }
+    // 12-17 12:18-12:46Z: from a dead band, high bands on the prediction
+    // alone just after sunrise, then no way back to a clearly busier 40 m.
+    {
+      BandScore z30; z30.band = "30m"; z30.score = 0.2; z30.decodes = 0.0; z30.age_min = 0.;
+      BandScore r40; r40.band = "40m"; r40.score = 0.4; r40.decodes = 1.5; r40.age_min = 17.;
+      BandScore u20; u20.band = "20m"; u20.score = 0.5; u20.hist_decodes = 1.0;   // usually dead now
+      BandScore p15; p15.band = "15m"; p15.score = 0.13;
+      BandScore p10; p10.band = "10m"; p10.score = 0.03;
+      Observed h30; h30.cycles = 30; h30.avg_decodes = 0.0;
+      CHECK (decide_hop ("30m", {z30, r40, u20, p15, p10}, 17, false, h30, pol, &why) == "40m");
+      h30.avg_decodes = 1.4; z30.decodes = 1.4;                                // 40 m barely busier
+      CHECK (decide_hop ("30m", {z30, r40, u20, p15, p10}, 17, false, h30, pol, &why).isEmpty ());
+      CHECK (!why.contains ("-1"));
+      p15.score = 0.41;                                                        // full daylight
+      CHECK (decide_hop ("30m", {z30, r40, u20, p15, p10}, 17, false, h30, pol, &why) == "15m");
+      p15.score = 0.13;
+      QList<BandScore> only {z30, u20};
+      CHECK (decide_hop ("30m", only, 17, false, h30, pol, &why).isEmpty ());
+      CHECK (why.contains ("usually has only 1.0"));
+      z30.score = 0.1; only = {z30, p15};                                     // the planner names it only when it outscores here
+      CHECK (decide_hop ("30m", only, 17, false, h30, pol, &why).isEmpty ());
+      CHECK (why.contains ("not likely open yet"));
+    }
 
     // A quieter band that answers is not "worse" than a busy one that does not.
     BandScore q40 = b40; q40.score = 0.55; q40.answer = 0.02;
