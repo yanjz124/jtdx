@@ -748,6 +748,7 @@ private:
   bool m_rigRetryPending = false;    // a passive-mode reconnect is scheduled
   qint64 m_txPeakStartMs = 0;        // when the current TX began (rig PTT on)           // passive-mode rig reconnect attempts since last success
   QSet<QString> m_atuTunedBands;     // bands the ATU was tuned on this session
+  bool m_txHeldNoFreq = false;       // TX held while the rig reports no frequency
   QString m_complianceWarned;        // last FCC-guard reason shown in a dialog
   bool m_autofilter;
   bool m_houndMode;

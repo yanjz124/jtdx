@@ -92,6 +92,17 @@ namespace
 
     // Tune carrier counts too.
     CHECK (!tx_ok (14074000, 1500, "FT8", LicenseClass::Technician, false, false, true));
+    // 12-18 02:52Z: rig unplugged, dial read 0 Hz. Hold TX, but flag it as an
+    // unknown frequency, not a privilege violation.
+    {
+      auto r = check_transmission (0, 2175, "FT8", false, true, false, LicenseClass::General);
+      CHECK (!r.allowed);
+      CHECK (r.frequency_unknown);
+      auto ok = check_transmission (7074000, 2175, "FT8", false, true, false, LicenseClass::General);
+      CHECK (ok.allowed && !ok.frequency_unknown);
+      auto bad = check_transmission (14010000, 1000, "FT8", false, false, false, LicenseClass::General);
+      CHECK (!bad.allowed && !bad.frequency_unknown);
+    }
   }
 
   void test_automatic_control ()
@@ -548,6 +559,25 @@ static void test_band_planner ()
       z30.score = 0.1; only = {z30, p15};                                     // the planner names it only when it outscores here
       CHECK (decide_hop ("30m", only, 17, false, h30, pol, &why).isEmpty ());
       CHECK (why.contains ("not likely open yet"));
+    }
+    // 12-17 20:48Z and 23:04Z: 20 m and 30 m left on one reading just under
+    // 2 decodes/cycle, minutes after a QSO there. A band is dead only after
+    // 6 min below the mark and 20 min without a QSO.
+    {
+      qint64 t0 = 1797000000000LL;                       // any fixed time
+      BandScore c20; c20.band = "20m"; c20.score = 0.5; c20.decodes = 1.8; c20.age_min = 0.;
+      BandScore c30; c30.band = "30m"; c30.score = 0.6; c30.hist_decodes = 6.0;
+      Observed h20; h20.cycles = 200; h20.avg_decodes = 1.8; h20.last_ms = t0;
+      h20.lively_ms = t0 - 2 * 60000;                    // above 2.0 two minutes ago
+      CHECK (decide_hop ("20m", {c20, c30}, 30, false, h20, pol, &why).isEmpty ());
+      h20.lively_ms = t0 - 7 * 60000;                    // low for 7 min...
+      h20.qso_ms = t0 - 9 * 60000;                       // ...but a QSO 9 min ago
+      CHECK (decide_hop ("20m", {c20, c30}, 30, false, h20, pol, &why).isEmpty ());
+      h20.qso_ms = t0 - 37 * 60000;                      // last QSO 37 min ago
+      CHECK (decide_hop ("20m", {c20, c30}, 30, false, h20, pol, &why) == "30m");
+      CHECK (why.contains ("20m is dead"));
+      h20.qso_ms = 0; h20.lively_ms = 0;                 // unknown: as before
+      CHECK (decide_hop ("20m", {c20, c30}, 30, false, h20, pol, &why) == "30m");
     }
 
     // A quieter band that answers is not "worse" than a busy one that does not.

@@ -340,7 +340,12 @@ QString decide_hop (QString const& current, QList<BandScore> const& scores,
   if (scores.isEmpty ()) { say ("no bands selected"); return {}; }
 
   bool measured_here = here.cycles >= 4;
-  bool dead = measured_here && here.avg_decodes < policy.dead_decodes;
+  // The last cycle heard here stands in for the clock.
+  qint64 now = here.last_ms;
+  bool low_long = here.lively_ms <= 0
+      || now - here.lively_ms >= qint64 (policy.dead_band_min) * 60000;
+  bool qso_lately = here.qso_ms > 0 && now - here.qso_ms < qint64 (policy.dead_qso_min) * 60000;
+  bool dead = measured_here && here.avg_decodes < policy.dead_decodes && low_long && !qso_lately;
   // Busy but nobody answers: on 2026-12-11 40 m held 16 decodes/cycle and
   // took about 650 calls without a single reply over six hours.
   bool deaf = !dead && here.unanswered >= policy.deaf_calls;

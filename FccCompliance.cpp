@@ -163,10 +163,21 @@ qint64 auto_control_tune_frequency (qint64 dial_hz, LicenseClass license)
   return best;
 }
 
+// No amateur allocation is below 135.7 kHz; a lower dial reading means the
+// rig did not report one.
+static constexpr qint64 kMinDialHz = 100000;
+
 Result check_transmission (qint64 dial_hz, int audio_hz, QString const& mode,
                            bool tune, bool automatic, bool is_cq,
                            LicenseClass license)
 {
+  if (dial_hz < kMinDialHz) {
+    Result r;
+    r.allowed = false;
+    r.frequency_unknown = true;
+    r.reason = QStringLiteral ("the rig frequency is unknown");
+    return r;
+  }
   qint64 low = dial_hz + qMax (0, audio_hz);
   qint64 high = low + (tune ? 1 : occupied_bandwidth_hz (mode));
 

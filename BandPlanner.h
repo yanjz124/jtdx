@@ -44,6 +44,11 @@ namespace BandPlanner
     double replies = 0.;
     qint64 calls_ms = 0;      // when calls/replies were last updated
     int unanswered = 0;       // calls in a row with no reply since arriving here
+    // Last cycle with avg_decodes at or above the dead mark (2 decodes/cycle),
+    // or the arrival on this band; 0 if unknown. A band is dead only once it
+    // has stayed below the mark since then for dead_band_min.
+    qint64 lively_ms = 0;
+    qint64 qso_ms = 0;        // last QSO logged on this band, 0 if none
   };
 
   // Record one of our transmissions, or an RX cycle in which someone sent
@@ -142,6 +147,12 @@ namespace BandPlanner
     // likely open. On 12-17 at 12:18-12:32Z, just after sunrise, the planner
     // went 30 -> 15 -> 12 -> 10 m on predictions of 0.13, 0.06 and 0.03.
     double dead_min_score = 0.3;
+    // A band is dead only when its average has stayed below dead_decodes for
+    // dead_band_min, and it has made no QSO in the last dead_qso_min. On 12-17
+    // the planner left 20 m at 18:04Z, 20:48Z and 22:12Z and 30 m at 23:04Z on
+    // a single reading of 1.7-2.0 decodes/cycle, 1-14 min after a QSO there;
+    // the band it went to made none, and it came back 14-20 min later.
+    int dead_qso_min = 20;
   };
 
   // Returns the band to switch to, or an empty string to stay.

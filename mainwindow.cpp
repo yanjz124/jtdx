@@ -4018,6 +4018,7 @@ void MainWindow::switch_passive_band(QString const& band)
   m_currentBand = band;
   m_bandArrivedMs = m_jtdxtime->currentMSecsSinceEpoch2();
   m_bandObserved[band].unanswered = 0;
+  m_bandObserved[band].lively_ms = m_bandArrivedMs;
   m_heardFreqs.clear();
   m_quietTxCall.clear();
   if (m_passiveMode) update_candidate_panel();
@@ -4198,6 +4199,7 @@ void MainWindow::note_band_cycle(int decodes)
   o.avg_decodes = o.cycles == 0 ? decodes : 0.8 * o.avg_decodes + 0.2 * decodes;
   ++o.cycles;
   o.last_ms = now;
+  if (o.avg_decodes >= BandPlanner::HopPolicy{}.dead_decodes) o.lively_ms = now;
   BandPlanner::note_history(m_bandHistory, m_currentBand, m_jtdxtime->currentDateTimeUtc2(), decodes);
   if (now - m_bandObservedSavedMs > 120000) save_band_observed();
 }
@@ -6507,7 +6509,15 @@ void MainWindow::guiUpdate()
       bool isCq = pending.startsWith("CQ ") || pending == "CQ";
       auto r = FccCompliance::check_transmission(qint64(m_freqNominal), ui->TxFreqSpinBox->value(),
                                                  m_modeTx, m_tune, m_passiveMode && !m_tune, isCq, m_licenseClass);
-      if (!r.allowed) {
+      if (!r.allowed && r.frequency_unknown) {
+        // Rig control is down: hold this TX and wait for the rig to come
+        // back, without a lock the operator would have to clear.
+        m_bTxTime = false;
+        if (m_tune) stop_tuning();
+        if (m_transmitting || g_iptt == 1) haltTx("FCC guard: " + r.reason + " ");
+        if (!m_txHeldNoFreq) writeToALLTXT("TX held: the rig frequency is unknown");
+        m_txHeldNoFreq = true;
+      } else if (!r.allowed) {
         m_bTxTime = false;
         if (m_tune) stop_tuning();
         if (m_transmitting || g_iptt == 1) haltTx("FCC guard: " + r.reason + " ");
@@ -6520,6 +6530,9 @@ void MainWindow::guiUpdate()
                 tr ("JTDX blocked this transmission: %1.\n\nChange the frequency, mode or settings, then click Enable TX.").arg(msg));
           });
         }
+      } else if (m_txHeldNoFreq) {
+        m_txHeldNoFreq = false;
+        writeToALLTXT("TX resumed: the rig frequency is known again");
       }
     }
 
@@ -8439,6 +8452,7 @@ void MainWindow::acceptQSO2(QDateTime const& QSO_date_off, QString const& call, 
   countQSOs ();
   writeToALLTXT("QSO logged: " + m_lastloggedcall);
   if (!m_currentBand.isEmpty()) {
+    m_bandObserved[m_currentBand].qso_ms = m_jtdxtime->currentMSecsSinceEpoch2();
     BandPlanner::note_history_qso(m_bandHistory, m_currentBand, m_jtdxtime->currentDateTimeUtc2());
     save_band_observed();
   }
