@@ -579,6 +579,27 @@ static void test_band_planner ()
       h20.qso_ms = 0; h20.lively_ms = 0;                 // unknown: as before
       CHECK (decide_hop ("20m", {c20, c30}, 30, false, h20, pol, &why) == "30m");
     }
+    // 12-18 21:54Z and 22:20Z: a busy 40 m and then 30 m left for a 20 m found
+    // dead 19-25 min before, because 20 m had answered 5% of calls earlier.
+    {
+      qint64 t0 = 1797000000000LL;
+      BandScore k40; k40.band = "40m"; k40.score = 0.28; k40.decodes = 4.0; k40.age_min = 0.; k40.answer = 0.01;
+      BandScore k20; k20.band = "20m"; k20.score = 0.50; k20.decodes = 0.7; k20.age_min = 25.; k20.answer = 0.05;
+      Observed h40; h40.cycles = 200; h40.avg_decodes = 4.0; h40.last_ms = t0; h40.lively_ms = t0;
+      CHECK (decide_hop ("40m", {k40, k20}, 30, false, h40, pol, &why).isEmpty ());
+      CHECK (why.contains ("20m was no better"));
+      k20.age_min = 65.;                                 // dead over an hour ago: worth a recheck
+      CHECK (decide_hop ("40m", {k40, k20}, 30, false, h40, pol, &why) == "20m");
+      k20.age_min = 25.; k20.decodes = 1.9;              // ...or clearly busier than a quiet here
+      h40.avg_decodes = 0.8; h40.lively_ms = t0 - 60000; // quiet, but not dead yet
+      CHECK (decide_hop ("40m", {k40, k20}, 30, false, h40, pol, &why) == "20m");
+      // 22:20Z: from 30 m (2.4 decodes/cycle, not dead) to a 20 m heard at
+      // 0.8 19 min before.
+      BandScore k30; k30.band = "30m"; k30.score = 0.25; k30.decodes = 2.4; k30.age_min = 0.;
+      k20.decodes = 0.8; k20.age_min = 19.; k20.score = 0.41;
+      Observed h30; h30.cycles = 100; h30.avg_decodes = 2.4; h30.last_ms = t0; h30.lively_ms = t0;
+      CHECK (decide_hop ("30m", {k30, k20, k40}, 20, false, h30, pol, &why).isEmpty ());
+    }
 
     // A quieter band that answers is not "worse" than a busy one that does not.
     BandScore q40 = b40; q40.score = 0.55; q40.answer = 0.02;

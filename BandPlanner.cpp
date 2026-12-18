@@ -380,6 +380,13 @@ QString decide_hop (QString const& current, QList<BandScore> const& scores,
     }
     if (deaf) return s_dead || s_deaf;
     if (s_deaf) return true;
+    // A band we found dead within the hour is not a target from a band that
+    // is not dead, however well it answered before: on 12-18 at 21:54Z and
+    // 22:20Z the planner left a busy 40 m and then 30 m for a 20 m heard at
+    // 0.7-0.8 decodes/cycle 19-25 min before, on 20 m's 5% answer rate from
+    // the afternoon. It went on to make no QSO there.
+    if (s_dead && s.age_min >= 0. && s.age_min < policy.dead_recheck_min
+        && s.decodes < here.avg_decodes + policy.dead_recheck_gain) return true;
     bool answers_better = s.answer >= 0. && here_rate >= 0. && s.answer > here_rate;
     return measured_here && s.decodes >= 0. && s.decodes <= here.avg_decodes && !answers_better;
   };
