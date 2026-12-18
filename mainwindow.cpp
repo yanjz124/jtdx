@@ -5190,12 +5190,17 @@ void MainWindow::process_Auto()
       }
     } else if (m_passiveMode && !m_houndMode && !hisCall.isEmpty() && m_status == QsoHistory::RRREPORT) {
       // They keep sending R+report because they never copy our RR73. The
-      // QSO is already logged; resend a few times, then move on. The retry
-      // count cannot stop this either when they hop frequency every cycle
-      // (N1EZ alternated 1033/2033 Hz and got 8+ RR73s at 19:08-19:11Z).
+      // QSO is already logged; resend while they are still there, then move
+      // on. The retry count cannot stop this either when they hop frequency
+      // every cycle (N1EZ alternated 1033/2033 Hz and got 8+ RR73s at
+      // 19:08-19:11Z). This counts their R+report repeats, so it stops at
+      // once when they go quiet. Four sends were too few: on 12-18 WA4CAS
+      // (13:19Z) and WV1MOM (13:56Z) were still sending R-report when we
+      // gave up, and may never log the QSO.
+      const int kRr73MaxSends = 8;
       QString capBase = Radio::base_callsign(hisCall);
       if (capBase != m_rr73CapCall) { m_rr73CapCall = capBase; m_rr73CapCount = 0; }
-      if (++m_rr73CapCount > 4) {
+      if (++m_rr73CapCount > kRr73MaxSends) {
         writeToALLTXT(QString("Passive mode: %1 did not copy RR73 after %2 sends; QSO is logged, moving on")
                       .arg(hisCall).arg(m_rr73CapCount - 1));
         update_autoseq_status(tr("%1 did not copy RR73, moving on").arg(hisCall));
