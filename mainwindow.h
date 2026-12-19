@@ -40,6 +40,9 @@
 #include "qsohistory.h"
 #include "StationTracker.h"
 #include "PassiveGoal.h"
+#include "AwardNeeds.h"
+#include "AwardSpotter.h"
+#include "QuietFreq.h"
 #include "FccCompliance.h"
 #include "PowerMonitor.h"
 #include "BandPlanner.h"
@@ -133,16 +136,35 @@ public slots:
   // Passive-mode candidate selection helpers
   PassiveGoal::Features passive_features(QString const& call, int prio, QString const& grid, QString const& continent);
   int  passive_retry_budget(QString const& call, int prio, QString const& grid);
+  int  passive_fresh_waiting(QString const& except_base);
+  void passive_short_cooldown(QString const& call, int minutes);
+  void passive_quiet_tx();
   void switch_passive_band(QString const& band);
   void engage_tx_lock(QString const& reason);
   QString pending_tx_message() const;
   void setup_passive_menus();
   bool band_combo_entry(QString const& band, int& index, Frequency& f) const;
   void note_band_cycle(int decodes);
+  void note_band_call();
+  bool listen_slot(qint64 ms);
   void auto_band_tick();
+  // Operator present (local control) and the CQ bursts it allows.
+  bool operator_present() const { return m_operatorPresentUntilMs > 0; }
+  bool cq_burst_active() const { return m_cqBurstUntilMs > 0; }
+  void set_operator_present(bool on, QString const& why = QString());
+  void start_cq_burst(QString const& why);
+  void end_cq_burst(QString const& why);
+  void cq_burst_tick();
+  // ATU: tune on `f` now (in a 97.221(b) segment when unattended). Returns
+  // an empty string when the tune started, else why not.
+  QString atu_tune(Frequency f, QString const& bandKey);
+  void atu_retune_check(QList<AwardSpotter::Report> const& reports);
+  void atu_retune_tick();
   void refresh_audio_output_device();
   void passive_apply_cooldown(QString const& call, int duration_minutes_base);
   void passive_load_cooldowns();
+  void save_band_observed();
+  void load_band_observed();
   void passive_save_cooldowns();
   bool passive_should_skip_for_region(QString const& call, int prio, QString const& continent, QString * reason = nullptr);
   void refresh_wavelog_credentials();
@@ -633,7 +655,42 @@ private:
   bool m_passiveMode;
   QHash<QString, qint64> m_passiveCooldown;  // callsign -> cooldown expiry timestamp (ms)
   QHash<QString, int> m_passiveCooldownStrikes;  // callsign -> consecutive cooldowns (exponential backoff)
+  QHash<QString, qint64> m_passiveStrikeMs;      // callsign -> when the last strike was given (ms)
+  // Latest period (seconds of day) in which each station's last message
+  // was to us, or -1 when its last message went to someone else.
+  QHash<QString, int> m_lastToUs;
+  QHash<QString, qint64> m_rr73GaveUp;           // callsign -> when we stopped resending RR73 (ms)
+  AwardNeeds m_awardNeeds;                 // award_needs.json from tools/wavelog_needs_sync.py
+  qint64 m_awardNeedsChecked = 0;          // last time the file was looked at (ms)
+  QProcess * m_awardSync = nullptr;        // running wavelog_needs_sync.py, if any
+  // Award spotter: PSK Reporter polls for needed stations heard near us.
+  QProcess * m_awardSpotProc = nullptr;
+  qint64 m_awardSpotNextMs = 0;
+  qint64 m_awardSpotErrorLoggedMs = 0;
+  int m_awardSpotCursor = 0;
+  QList<AwardSpotter::Spot> m_awardSpots;  // fresh spots, all bands
+  QString m_awardSpotLogged;               // last spot set written to the log
+  QString m_awardHoldLogged;               // last "staying for" message
+  qint64 m_awardSyncRun = 0;               // when the sync was last started (ms)
+  QDateTime m_awardNeedsMtime;             // modification time of the loaded file
+  QString m_activeContest;                 // contest announced in ALL.TXT, empty when none
+  QHash<QString, QString> m_cqTag;         // base call -> word after CQ ("POTA", "TEST"), empty for plain CQ
+  QSet<QString> m_awardLogged;             // award targets already announced in ALL.TXT
+  void passive_refresh_award_needs ();
+  void award_spot_tick ();
   QHash<QString, PassiveCandidate> m_passiveCandidates;
+  // The next few stations passive mode would call (queue top, not on
+  // cooldown): only their CQs go to the Rx Frequency window.
+  QSet<QString> m_rxTopCalls;
+  int m_rxTopMinScore = 1 << 30;
+  // Fast pace: fewer calls per station while others are waiting.
+  bool m_paceActive = false;     // the last budget was cut by fast pace
+  bool m_paceLoggedOn = false;   // last logged state
+  // Quiet TX frequency: signals heard lately, and the pick for the current call.
+  QList<QuietFreq::Heard> m_heardFreqs;
+  QString m_quietTxCall;
+  int m_quietTxHz = -1;
+  qint64 m_quietCheckedMs = 0;
   // Per-band snapshots of candidates + cooldowns. Switching bands saves the
   // active state and restores the target band's prior state. Keyed by band
   // name (e.g. "20m"). Decay still applies after restore — stations heard
@@ -663,13 +720,22 @@ private:
   bool m_autoBand = false;
   QStringList m_autoBandList;
   SolarFeed * m_solarFeed = nullptr;
-  QHash<QString, BandPlanner::Observed> m_bandObserved;  // per band, this session
+  QHash<QString, BandPlanner::Observed> m_bandObserved;  // per band, kept across restarts
+  qint64 m_bandObservedSavedMs = 0;
+  BandPlanner::History m_bandHistory;  // per band and UTC hour, across days
   qint64 m_bandArrivedMs = 0;        // when we arrived on m_currentBand
+  bool m_cycleToMe = false;          // this RX cycle had a message to us
+  // Passive mode calls nearly every cycle, so it never hears stations that
+  // transmit in its own TX period. Now and then it skips one call to listen.
+  int m_callsSinceListen = 0;
+  qint64 m_listenSlot = -1;          // TX slot we are sitting out
   QSet<QString> m_queueLogged;      // candidate queue as last written to ALL.TXT
   QString m_queueLoggedBand;
   QString m_triesLoggedCall;
   QString m_callCapCall;
   int m_callCapCount = 0;
+  QString m_rr73CapCall;                   // station we are resending RR73 to
+  int m_rr73CapCount = 0;                  // RR73 resends to it, separate from the call cap
   bool m_atuQsyActive {false};     // rig is briefly on the ATU tune frequency
   bool m_decodeMixedBand {false};  // current decode cycle started before the last band change
   qint64 m_lastAutoBandCheckMs = 0;
@@ -694,6 +760,22 @@ private:
   bool m_rigRetryPending = false;    // a passive-mode reconnect is scheduled
   qint64 m_txPeakStartMs = 0;        // when the current TX began (rig PTT on)           // passive-mode rig reconnect attempts since last success
   QSet<QString> m_atuTunedBands;     // bands the ATU was tuned on this session
+  bool m_txHeldNoFreq = false;
+  bool m_txHeldCq = false;           // logged a CQ held for want of an operator
+  qint64 m_operatorPresentUntilMs = 0;   // 0 = no operator: automatic control
+  QAction * m_operatorPresentAction = nullptr;
+  qint64 m_cqBurstUntilMs = 0;       // 0 = no CQ burst under way
+  qint64 m_cqBurstStartMs = 0;
+  QString m_cqBurstBand;
+  QHash<QString, qint64> m_atuTunedMs;   // band -> last ATU tune
+  QHash<QString, qint64> m_heardOnBand;  // base call -> last decoded, current band
+  int m_rxLowStrikes = 0;
+  QList<AwardSpotter::Report> m_nearbyReports;  // last 15 min from my square and its neighbors
+  int m_nearbyPollCount = 0;
+  int m_neighborIdx = 0;
+  QHash<QString, qint64> m_squareQuietUntil;    // neighbor square -> skip until (no receivers there)
+  qint64 m_atuRetuneAskedMs = 0;
+  QString m_atuRetuneWhy;            // non-empty: a retune is waiting for a quiet moment       // TX held while the rig reports no frequency
   QString m_complianceWarned;        // last FCC-guard reason shown in a dialog
   bool m_autofilter;
   bool m_houndMode;
