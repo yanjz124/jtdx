@@ -148,6 +148,13 @@ public slots:
   void note_band_call();
   bool listen_slot(qint64 ms);
   void auto_band_tick();
+  // Operator present (local control) and the CQ bursts it allows.
+  bool operator_present() const { return m_operatorPresentUntilMs > 0; }
+  bool cq_burst_active() const { return m_cqBurstUntilMs > 0; }
+  void set_operator_present(bool on, QString const& why = QString());
+  void start_cq_burst(QString const& why);
+  void end_cq_burst(QString const& why);
+  void cq_burst_tick();
   void refresh_audio_output_device();
   void passive_apply_cooldown(QString const& call, int duration_minutes_base);
   void passive_load_cooldowns();
@@ -748,7 +755,13 @@ private:
   bool m_rigRetryPending = false;    // a passive-mode reconnect is scheduled
   qint64 m_txPeakStartMs = 0;        // when the current TX began (rig PTT on)           // passive-mode rig reconnect attempts since last success
   QSet<QString> m_atuTunedBands;     // bands the ATU was tuned on this session
-  bool m_txHeldNoFreq = false;       // TX held while the rig reports no frequency
+  bool m_txHeldNoFreq = false;
+  bool m_txHeldCq = false;           // logged a CQ held for want of an operator
+  qint64 m_operatorPresentUntilMs = 0;   // 0 = no operator: automatic control
+  QAction * m_operatorPresentAction = nullptr;
+  qint64 m_cqBurstUntilMs = 0;       // 0 = no CQ burst under way
+  qint64 m_cqBurstStartMs = 0;
+  QString m_cqBurstBand;       // TX held while the rig reports no frequency
   QString m_complianceWarned;        // last FCC-guard reason shown in a dialog
   bool m_autofilter;
   bool m_houndMode;

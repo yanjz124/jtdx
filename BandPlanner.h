@@ -49,6 +49,7 @@ namespace BandPlanner
     // has stayed below the mark since then for dead_band_min.
     qint64 lively_ms = 0;
     qint64 qso_ms = 0;        // last QSO logged on this band, 0 if none
+    qint64 cq_burst_ms = 0;   // last CQ burst started on this band, 0 if none
   };
 
   // Record one of our transmissions, or an RX cycle in which someone sent
@@ -154,6 +155,22 @@ namespace BandPlanner
     // the band it went to made none, and it came back 14-20 min later.
     int dead_qso_min = 20;
   };
+
+  // CQ bursts: with an operator present (local control), a band where
+  // nobody has answered for a while gets a spell of CQ before the planner
+  // gives up on it. An unattended station may not call CQ outside the
+  // 97.221(b) segments, so this never runs without an operator.
+  struct CqBurstPolicy {
+    int after_calls = 30;   // calls in a row with no reply (about 15 min)
+    int burst_min = 10;     // how long to call CQ
+    int gap_min = 30;       // quiet time after a burst before another
+  };
+
+  // True when a CQ burst should start now on the band `here` describes.
+  //   arrived_ms  - when we arrived on this band
+  //   before_hop  - the planner wants to leave this band
+  bool cq_burst_due (Observed const& here, qint64 now_ms, qint64 arrived_ms,
+                     bool before_hop, CqBurstPolicy const& policy);
 
   // Returns the band to switch to, or an empty string to stay.
   //   current        - current band

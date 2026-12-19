@@ -331,6 +331,16 @@ QList<BandScore> score_bands (QList<QString> const& bands, QString const& grid,
   return out;
 }
 
+bool cq_burst_due (Observed const& here, qint64 now_ms, qint64 arrived_ms,
+                   bool before_hop, CqBurstPolicy const& policy)
+{
+  // Before leaving a band, one burst per visit.
+  if (before_hop) return here.cq_burst_ms < arrived_ms;
+  bool recent = here.cq_burst_ms > 0
+      && now_ms - here.cq_burst_ms < qint64 (policy.burst_min + policy.gap_min) * 60000;
+  return here.unanswered >= policy.after_calls && !recent;
+}
+
 QString decide_hop (QString const& current, QList<BandScore> const& scores,
                     double minutes_here, bool busy, Observed const& here,
                     HopPolicy const& policy, QString * why)

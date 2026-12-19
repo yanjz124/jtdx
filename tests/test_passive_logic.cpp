@@ -600,6 +600,26 @@ static void test_band_planner ()
       Observed h30; h30.cycles = 100; h30.avg_decodes = 2.4; h30.last_ms = t0; h30.lively_ms = t0;
       CHECK (decide_hop ("30m", {k30, k20, k40}, 20, false, h30, pol, &why).isEmpty ());
     }
+    // CQ bursts (operator present): after 30 calls with no reply, and once
+    // per visit before the planner leaves a band.
+    {
+      qint64 t0 = 1797000000000LL, arrived = t0 - 40 * 60000;
+      CqBurstPolicy cq;
+      Observed o; o.unanswered = 29;
+      CHECK (!cq_burst_due (o, t0, arrived, false, cq));          // not yet
+      o.unanswered = 30;
+      CHECK (cq_burst_due (o, t0, arrived, false, cq));           // 30 calls, no reply
+      o.cq_burst_ms = t0 - 20 * 60000;
+      CHECK (!cq_burst_due (o, t0, arrived, false, cq));          // one 20 min ago
+      o.cq_burst_ms = t0 - 41 * 60000;
+      CHECK (cq_burst_due (o, t0, arrived, false, cq));           // 10 min burst + 30 min gap over
+      o.unanswered = 0; o.cq_burst_ms = 0;
+      CHECK (cq_burst_due (o, t0, arrived, true, cq));            // before a hop: none this visit
+      o.cq_burst_ms = t0 - 5 * 60000;
+      CHECK (!cq_burst_due (o, t0, arrived, true, cq));           // already had one here
+      o.cq_burst_ms = arrived - 60000;
+      CHECK (cq_burst_due (o, t0, arrived, true, cq));            // that was on an earlier visit
+    }
 
     // A quieter band that answers is not "worse" than a busy one that does not.
     BandScore q40 = b40; q40.score = 0.55; q40.answer = 0.02;
