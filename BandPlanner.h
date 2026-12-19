@@ -172,6 +172,18 @@ namespace BandPlanner
   bool cq_burst_due (Observed const& here, qint64 now_ms, qint64 arrived_ms,
                      bool before_hop, CqBurstPolicy const& policy);
 
+  // ATU retune: the KX2's match on 40 m drifts over a few hours (12-17 to
+  // 12-19: 40 m receive fell to a fifth of what nearby stations heard four
+  // times, and a retune brought it back each time). Receive is "low" when we
+  // hear under low_ratio of what a typical nearby receiver hears.
+  struct RetunePolicy {
+    double low_ratio = 0.4;
+    int low_polls = 2;      // checks in a row (about 15 min apart)
+    int window_min = 15;    // what both counts cover
+    int gap_min = 60;       // at most one retune per band per hour
+  };
+  bool receive_low (int ours, int nearby_median, RetunePolicy const& policy);
+
   // Returns the band to switch to, or an empty string to stay.
   //   current        - current band
   //   minutes_here   - minutes since arriving on the current band

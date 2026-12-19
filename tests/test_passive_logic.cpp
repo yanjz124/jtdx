@@ -620,6 +620,32 @@ static void test_band_planner ()
       o.cq_burst_ms = arrived - 60000;
       CHECK (cq_burst_due (o, t0, arrived, true, cq));            // that was on an earlier visit
     }
+    // ATU retune: our receive against a typical nearby receiver.
+    {
+      RetunePolicy rp;
+      CHECK (receive_low (8, 40, rp));         // 12-19 08:25: 8 against 32-73
+      CHECK (!receive_low (38, 40, rp));       // after the retune
+      CHECK (!receive_low (15, 35, rp));       // a bit under is not low
+      CHECK (!receive_low (0, -1, rp));        // no nearby receivers: no verdict
+      qint64 t0 = 1797000000000LL;
+      QList<AwardSpotter::Report> reps;
+      auto add = [&] (QString rx, QString grid, int senders, qint64 hz, qint64 when) {
+        for (int i = 0; i < senders; ++i) {
+          AwardSpotter::Report r; r.receiver = rx; r.receiver_grid = grid; r.sender = QString ("S%1").arg (i);
+          r.hz = hz; r.when_ms = when; reps << r; reps << r;   // repeats count once
+        }
+      };
+      add ("A1", "FM14ab", 30, 7075000, t0 - 60000);
+      add ("A2", "FM14cd", 50, 7075500, t0 - 60000);
+      add ("A3", "FM14ef", 40, 7074800, t0 - 60000);
+      add ("ME", "FM14bg", 9, 7075000, t0 - 60000);          // our own reports are left out
+      add ("A4", "FM15aa", 90, 7075000, t0 - 60000);         // another square
+      add ("A5", "FM14aa", 90, 14075000, t0 - 60000);        // another band
+      add ("A6", "FM14aa", 3, 7075000, t0 - 60000);          // too few to be a real receiver
+      add ("A7", "FM14aa", 90, 7075000, t0 - 30 * 60000);    // too old
+      CHECK (AwardSpotter::nearby_heard_median (reps, "FM14bg", "40m", "me", t0 - 15 * 60000) == 40);
+      CHECK (AwardSpotter::nearby_heard_median (reps, "FM14bg", "20m", "me", t0 - 15 * 60000) == -1);
+    }
 
     // A quieter band that answers is not "worse" than a busy one that does not.
     BandScore q40 = b40; q40.score = 0.55; q40.answer = 0.02;

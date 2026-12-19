@@ -331,6 +331,11 @@ QList<BandScore> score_bands (QList<QString> const& bands, QString const& grid,
   return out;
 }
 
+bool receive_low (int ours, int nearby_median, RetunePolicy const& policy)
+{
+  return nearby_median > 0 && ours >= 0 && ours < policy.low_ratio * nearby_median;
+}
+
 bool cq_burst_due (Observed const& here, qint64 now_ms, qint64 arrived_ms,
                    bool before_hop, CqBurstPolicy const& policy)
 {

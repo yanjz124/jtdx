@@ -3387,6 +3387,107 @@ void MainWindow::handlePSKSelfAlert(QString const& message)
   QApplication::beep();
 }
 
+QString MainWindow::atu_tune(Frequency f, QString const& bandKey)
+{
+  if (!m_rigOk || m_config.rig_name().startsWith("None")) return tr("no rig connected");
+  if (m_transmitting) return tr("transmitting");
+  if (m_passiveMode && !m_txLockReason.isEmpty()) return tr("TX is locked");
+  if (m_atuQsyActive) return tr("a tune is already in progress");
+  qint64 tuneAt = f;
+  // The tune carrier sits at the dial frequency. Under automatic control
+  // (passive mode) it is not a response to anyone, so it is only allowed
+  // where 97.221(b) permits full automatic control.
+  auto r = FccCompliance::check_transmission (f, 0, m_modeTx, true, m_passiveMode, false, m_licenseClass);
+  if (!r.allowed && m_passiveMode) {
+    // Tune where 97.221(b) allows an unattended carrier instead: the match
+    // carries over to the FT8 frequency a few tens of kHz away.
+    tuneAt = FccCompliance::auto_control_tune_frequency (f, m_licenseClass);
+    if (!tuneAt) return r.reason;
+  } else if (!r.allowed) {
+    return r.reason;
+  }
+  m_atuTunedBands.insert (bandKey);
+  m_atuTunedMs[bandKey] = m_jtdxtime->currentMSecsSinceEpoch2();
+  if (tuneAt != f) {
+    writeToALLTXT(QString("ATU: tuning on %1 MHz (97.221(b) segment), then back to %2 MHz")
+                  .arg(tuneAt / 1e6, 0, 'f', 4).arg(f / 1e6, 0, 'f', 4));
+    m_atuQsyActive = true;
+    Q_EMIT m_config.transceiver_frequency (tuneAt);
+    QTimer::singleShot (1500, this, [this] { m_config.transceiver_tune_atu (); });
+    // A first tune on a band takes about 10 s on the KX2 (measured 10.4 s);
+    // changing frequency mid-tune leaves the carrier keyed.
+    QTimer::singleShot (25000, this, [this, f] {
+      m_atuQsyActive = false;
+      if (!m_transmitting && g_iptt == 0)
+        Q_EMIT m_config.transceiver_ptt (false);  // make sure the tune carrier is off
+      if (m_config.bands ()->find (m_freqNominal) != m_config.bands ()->find (f)) return;  // band changed meanwhile
+      m_freqNominal = f;
+      m_freqTxNominal = f;
+      Q_EMIT m_config.transceiver_frequency (f);
+      setRig ();
+      writeToALLTXT(QString("ATU: back on %1 MHz").arg(f / 1e6, 0, 'f', 4));
+    });
+  } else {
+    if(m_config.write_decoded_debug())
+      writeToALLTXT("ATU: triggering rig tune cycle on " + bandKey);
+    m_config.transceiver_tune_atu ();
+  }
+  return QString();
+}
+
+// Bands whose ATU match drifts enough to need a retune during the day.
+static bool atu_retune_band(QString const& band) { return band == "40m"; }
+
+void MainWindow::atu_retune_check(QList<AwardSpotter::Report> const& reports)
+{
+  if (!m_passiveMode || !atu_retune_band(m_currentBand) || !m_config.atu_tune_on_band_change()) return;
+  BandPlanner::RetunePolicy policy;
+  qint64 now = m_jtdxtime->currentMSecsSinceEpoch2();
+  qint64 window = qint64(policy.window_min) * 60000;
+  qint64 since = now - window;
+  // Both counts must cover the same 15 min on this band, after any tune.
+  if (m_bandArrivedMs > since || m_atuTunedMs.value(m_currentBand) > since || m_atuQsyActive) return;
+  int nearby = AwardSpotter::nearby_heard_median(reports, m_config.my_grid(), m_currentBand,
+                                                 m_config.my_callsign(), since);
+  if (nearby < 0) return;
+  int ours = 0;
+  for (auto it = m_heardOnBand.constBegin(); it != m_heardOnBand.constEnd(); ++it)
+    if (it.value() >= since) ++ours;
+  bool low = BandPlanner::receive_low(ours, nearby, policy);
+  m_rxLowStrikes = low ? m_rxLowStrikes + 1 : 0;
+  writeToALLTXT(QString("ATU: %1 receive check: we heard %2 stations in %3 min, nearby receivers %4%5")
+                .arg(m_currentBand).arg(ours).arg(policy.window_min).arg(nearby)
+                .arg(low ? QString(" (low, %1 of %2)").arg(m_rxLowStrikes).arg(policy.low_polls) : QString()));
+  if (m_rxLowStrikes < policy.low_polls || !m_atuRetuneWhy.isEmpty()) return;
+  qint64 last = m_atuTunedMs.value(m_currentBand);
+  if (last > 0 && now - last < qint64(policy.gap_min) * 60000) {
+    writeToALLTXT(QString("ATU: %1 receive is low but it was tuned %2 min ago, not retuning")
+                  .arg(m_currentBand).arg((now - last) / 60000));
+    return;
+  }
+  m_atuRetuneWhy = QString("we heard %1 stations in %2 min, nearby receivers %3").arg(ours).arg(policy.window_min).arg(nearby);
+  m_atuRetuneAskedMs = now;
+  writeToALLTXT(QString("ATU: %1 receive low (%2), retuning at the next quiet moment").arg(m_currentBand, m_atuRetuneWhy));
+}
+
+void MainWindow::atu_retune_tick()
+{
+  if (m_atuRetuneWhy.isEmpty()) return;
+  if (!m_passiveMode || !atu_retune_band(m_currentBand)) { m_atuRetuneWhy.clear(); return; }
+  if (m_transmitting || g_iptt == 1 || m_atuQsyActive) return;
+  qint64 now = m_jtdxtime->currentMSecsSinceEpoch2();
+  // Not in the middle of a QSO, unless one has kept us waiting 10 min.
+  if (!ui->dxCallEntry->text().trimmed().isEmpty() && now - m_atuRetuneAskedMs < 600000) return;
+  QString why = atu_tune(m_freqNominal, m_currentBand);
+  if (why.isEmpty()) {
+    writeToALLTXT(QString("ATU: retuning %1 (%2)").arg(m_currentBand, m_atuRetuneWhy));
+    m_rxLowStrikes = 0;
+  } else {
+    writeToALLTXT(QString("ATU: %1 retune skipped: %2").arg(m_currentBand, why));
+  }
+  m_atuRetuneWhy.clear();
+}
+
 void MainWindow::on_atuButton_clicked()
 {
   if (!m_rigOk || m_config.rig_name().startsWith("None")) {
@@ -3405,6 +3506,7 @@ void MainWindow::on_atuButton_clicked()
     }
   }
   m_atuTunedBands.insert (m_config.bands ()->find (m_freqNominal));
+  m_atuTunedMs[m_config.bands ()->find (m_freqNominal)] = m_jtdxtime->currentMSecsSinceEpoch2();
   if(m_config.write_decoded_debug())
     writeToALLTXT("ATU: manual tune triggered from button");
   update_autoseq_status(tr("ATU: triggering rig tune cycle"));
@@ -4090,6 +4192,9 @@ void MainWindow::switch_passive_band(QString const& band)
   }
   m_currentBand = band;
   m_bandArrivedMs = m_jtdxtime->currentMSecsSinceEpoch2();
+  m_heardOnBand.clear();
+  m_rxLowStrikes = 0;
+  m_atuRetuneWhy.clear();
   m_bandObserved[band].unanswered = 0;
   m_bandObserved[band].lively_ms = m_bandArrivedMs;
   m_heardFreqs.clear();
@@ -4639,6 +4744,8 @@ void MainWindow::award_spot_tick()
       return m_awardNeeds.need_for_station(cn, Radio::base_callsign(call), grid);
     };
     auto reports = AwardSpotter::parse_reports(body);
+    if (query.startsWith("callsign=" + m_config.my_grid().left(4).toUpper() + "&"))
+      atu_retune_check(reports);
     auto fresh = AwardSpotter::find_spots(reports, m_config.my_grid(), need, 1500., now);
     writeToALLTXT(QString("Award spotter: %1: %2 reports, %3 needed station(s) heard near you")
                   .arg(query.section('&', 0, 0)).arg(reports.size()).arg(fresh.size()));
@@ -5985,6 +6092,7 @@ void MainWindow::readFromStdout()                             //readFromStdout
         note_band_cycle(m_nDecodes);
         auto_band_tick();
         cq_burst_tick();
+        atu_retune_tick();
         if(m_mode=="FT8") {
           if(!m_lostaudio) {
             if(navexdt<76) ui->label_6->setStyleSheet(QString("QLabel{background: %1}").arg(Radio::convert_dark("#fdedc5",m_useDarkStyle)));
@@ -6108,8 +6216,10 @@ void MainWindow::readFromStdout()                             //readFromStdout
       QString deCall="";
       QString grid="";
       decodedtext.deCallAndGrid(/*out*/deCall,grid);
-      if (!deCall.isEmpty() && !decodedtext.isDebug())
+      if (!deCall.isEmpty() && !decodedtext.isDebug()) {
         m_lastToUs[Radio::base_callsign(deCall)] = mycallinmsg ? int(decodedtext.timeInSeconds()) : -1;
+        if (!m_decodeMixedBand) m_heardOnBand[Radio::base_callsign(deCall)] = m_jtdxtime->currentMSecsSinceEpoch2();
+      }
       // Update the station behavior tracker BEFORE any selection happens —
       // we want the latest signal data available to whatever runs next.
       if (!deCall.isEmpty()) {
@@ -9120,55 +9230,9 @@ void MainWindow::band_changed (Frequency f)
       // session is enough; repeated tunes only add carriers on the air.
       QString bandKey = m_config.bands ()->find (f);
       QString why;
-      qint64 tuneAt = f;
-      if (m_atuTunedBands.contains (bandKey)) {
-        why = tr("already tuned on %1 this session").arg(bandKey);
-      } else if (m_passiveMode && !m_txLockReason.isEmpty()) {
-        why = tr("TX is locked");
-      } else {
-        // The tune carrier sits at the dial frequency. Under automatic
-        // control (passive mode) it is not a response to anyone, so it is
-        // only allowed where 97.221(b) permits full automatic control.
-        auto r = FccCompliance::check_transmission (f, 0, m_modeTx, true, m_passiveMode, false, m_licenseClass);
-        if (!r.allowed && m_passiveMode) {
-          // Tune where 97.221(b) allows an unattended carrier instead: the
-          // match carries over to the FT8 frequency a few tens of kHz away.
-          tuneAt = FccCompliance::auto_control_tune_frequency (f, m_licenseClass);
-          if (!tuneAt) why = r.reason;
-        } else if (!r.allowed) {
-          why = r.reason;
-        }
-      }
-      if (why.isEmpty() && tuneAt && tuneAt != f && m_atuQsyActive) why = tr("a tune is already in progress");
-      if (why.isEmpty()) {
-        m_atuTunedBands.insert (bandKey);
-        if (tuneAt && tuneAt != f) {
-          writeToALLTXT(QString("ATU: tuning on %1 MHz (97.221(b) segment), then back to %2 MHz")
-                        .arg(tuneAt / 1e6, 0, 'f', 4).arg(f / 1e6, 0, 'f', 4));
-          m_atuQsyActive = true;
-          Q_EMIT m_config.transceiver_frequency (tuneAt);
-          QTimer::singleShot (1500, this, [this] { m_config.transceiver_tune_atu (); });
-          // A first tune on a band takes about 10 s on the KX2 (measured
-          // 10.4 s); changing frequency mid-tune leaves the carrier keyed.
-          QTimer::singleShot (25000, this, [this, f] {
-            m_atuQsyActive = false;
-            if (!m_transmitting && g_iptt == 0)
-              Q_EMIT m_config.transceiver_ptt (false);  // make sure the tune carrier is off
-            if (m_config.bands ()->find (m_freqNominal) != m_config.bands ()->find (f)) return;  // band changed meanwhile
-            m_freqNominal = f;
-            m_freqTxNominal = f;
-            Q_EMIT m_config.transceiver_frequency (f);
-            setRig ();
-            writeToALLTXT(QString("ATU: back on %1 MHz").arg(f / 1e6, 0, 'f', 4));
-          });
-        } else {
-          if(m_config.write_decoded_debug())
-            writeToALLTXT("ATU: triggering rig tune cycle on band change to " + bandKey);
-          m_config.transceiver_tune_atu ();
-        }
-      } else {
-        writeToALLTXT("ATU: band-change tune skipped: " + why);
-      }
+      if (m_atuTunedBands.contains (bandKey)) why = tr("already tuned on %1 this session").arg(bandKey);
+      else why = atu_tune (f, bandKey);
+      if (!why.isEmpty()) writeToALLTXT("ATU: band-change tune skipped: " + why);
     }
     qint64 fDelta = m_lastDisplayFreq - m_freqNominal;
     if (ui->outAttenuation->value() == 1 && m_outAttenuation != 1 ) {ui->outAttenuation->setValue (m_outAttenuation); m_outAttenuation = 1;}

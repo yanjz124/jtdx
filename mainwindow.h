@@ -155,6 +155,11 @@ public slots:
   void start_cq_burst(QString const& why);
   void end_cq_burst(QString const& why);
   void cq_burst_tick();
+  // ATU: tune on `f` now (in a 97.221(b) segment when unattended). Returns
+  // an empty string when the tune started, else why not.
+  QString atu_tune(Frequency f, QString const& bandKey);
+  void atu_retune_check(QList<AwardSpotter::Report> const& reports);
+  void atu_retune_tick();
   void refresh_audio_output_device();
   void passive_apply_cooldown(QString const& call, int duration_minutes_base);
   void passive_load_cooldowns();
@@ -761,7 +766,12 @@ private:
   QAction * m_operatorPresentAction = nullptr;
   qint64 m_cqBurstUntilMs = 0;       // 0 = no CQ burst under way
   qint64 m_cqBurstStartMs = 0;
-  QString m_cqBurstBand;       // TX held while the rig reports no frequency
+  QString m_cqBurstBand;
+  QHash<QString, qint64> m_atuTunedMs;   // band -> last ATU tune
+  QHash<QString, qint64> m_heardOnBand;  // base call -> last decoded, current band
+  int m_rxLowStrikes = 0;
+  qint64 m_atuRetuneAskedMs = 0;
+  QString m_atuRetuneWhy;            // non-empty: a retune is waiting for a quiet moment       // TX held while the rig reports no frequency
   QString m_complianceWarned;        // last FCC-guard reason shown in a dialog
   bool m_autofilter;
   bool m_houndMode;

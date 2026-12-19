@@ -2,7 +2,9 @@
 
 #include <cmath>
 #include <QHash>
+#include <QSet>
 #include <QUrl>
+#include <algorithm>
 #include <QXmlStreamReader>
 
 #include "BandPlanner.h"
@@ -107,6 +109,28 @@ Spot best (QList<Spot> const& spots)
     }
   }
   return out;
+}
+
+int nearby_heard_median (QList<Report> const& reports, QString const& my_grid,
+                         QString const& band, QString const& self, qint64 since_ms,
+                         int min_receivers, int min_heard)
+{
+  QString square = my_grid.left (4).toUpper ();
+  if (square.size () < 4) return -1;
+  QHash<QString, QSet<QString>> heard;
+  for (auto const& r : reports) {
+    if (r.when_ms < since_ms || !r.receiver_grid.startsWith (square)) continue;
+    if (!self.isEmpty () && r.receiver.toUpper () == self.toUpper ()) continue;
+    if (band_for_hz (r.hz) != band) continue;
+    heard[r.receiver.toUpper ()].insert (r.sender.toUpper ());
+  }
+  QList<int> counts;
+  for (auto it = heard.constBegin (); it != heard.constEnd (); ++it)
+    if (it.value ().size () >= min_heard) counts << it.value ().size ();
+  if (counts.size () < min_receivers) return -1;
+  std::sort (counts.begin (), counts.end ());
+  int n = counts.size ();
+  return n % 2 ? counts.at (n / 2) : (counts.at (n / 2 - 1) + counts.at (n / 2)) / 2;
 }
 
 QString next_query (QString const& my_grid, QStringList const& fields,
