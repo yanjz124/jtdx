@@ -639,12 +639,16 @@ static void test_band_planner ()
       add ("A2", "FM14cd", 50, 7075500, t0 - 60000);
       add ("A3", "FM14ef", 40, 7074800, t0 - 60000);
       add ("ME", "FM14bg", 9, 7075000, t0 - 60000);          // our own reports are left out
-      add ("A4", "FM15aa", 90, 7075000, t0 - 60000);         // another square
+      add ("A4", "FN31aa", 90, 7075000, t0 - 60000);         // too far away
       add ("A5", "FM14aa", 90, 14075000, t0 - 60000);        // another band
       add ("A6", "FM14aa", 3, 7075000, t0 - 60000);          // too few to be a real receiver
       add ("A7", "FM14aa", 90, 7075000, t0 - 30 * 60000);    // too old
       CHECK (AwardSpotter::nearby_heard_median (reps, "FM14bg", "40m", "me", t0 - 15 * 60000) == 40);
       CHECK (AwardSpotter::nearby_heard_median (reps, "FM14bg", "20m", "me", t0 - 15 * 60000) == -1);
+      add ("B1", "FM05ab", 20, 7075000, t0 - 60000);         // a neighbor square counts
+      CHECK (AwardSpotter::nearby_heard_median (reps, "FM14bg", "40m", "me", t0 - 15 * 60000) == 35);
+      QStringList sq = AwardSpotter::squares_near ("FM14bg", 300.);
+      CHECK (sq.contains ("FM05") && sq.contains ("FM15") && sq.contains ("FM04") && !sq.contains ("FM14") && !sq.contains ("FM18"));
     }
 
     // A quieter band that answers is not "worse" than a busy one that does not.

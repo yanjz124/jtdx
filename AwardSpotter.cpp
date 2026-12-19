@@ -113,13 +113,19 @@ Spot best (QList<Spot> const& spots)
 
 int nearby_heard_median (QList<Report> const& reports, QString const& my_grid,
                          QString const& band, QString const& self, qint64 since_ms,
-                         int min_receivers, int min_heard)
+                         double max_km, int min_receivers, int min_heard)
 {
-  QString square = my_grid.left (4).toUpper ();
-  if (square.size () < 4) return -1;
+  if (my_grid.size () < 4) return -1;
   QHash<QString, QSet<QString>> heard;
+  QHash<QString, bool> near;   // receiver grid -> within max_km
   for (auto const& r : reports) {
-    if (r.when_ms < since_ms || !r.receiver_grid.startsWith (square)) continue;
+    if (r.when_ms < since_ms || r.receiver_grid.size () < 4) continue;
+    auto it = near.constFind (r.receiver_grid);
+    if (it == near.constEnd ()) {
+      double km = distance_km (my_grid, r.receiver_grid);
+      it = near.insert (r.receiver_grid, km >= 0. && km <= max_km);
+    }
+    if (!it.value ()) continue;
     if (!self.isEmpty () && r.receiver.toUpper () == self.toUpper ()) continue;
     if (band_for_hz (r.hz) != band) continue;
     heard[r.receiver.toUpper ()].insert (r.sender.toUpper ());
@@ -131,6 +137,28 @@ int nearby_heard_median (QList<Report> const& reports, QString const& my_grid,
   std::sort (counts.begin (), counts.end ());
   int n = counts.size ();
   return n % 2 ? counts.at (n / 2) : (counts.at (n / 2 - 1) + counts.at (n / 2)) / 2;
+}
+
+QStringList squares_near (QString const& my_grid, double max_km)
+{
+  QString mine = my_grid.left (4).toUpper ();
+  QList<QPair<double, QString>> found;
+  if (mine.size () < 4) return {};
+  int f0 = mine[0].unicode () - 'A', f1 = mine[1].unicode () - 'A';
+  int d0 = mine[2].digitValue (), d1 = mine[3].digitValue ();
+  int lon = f0 * 10 + d0, lat = f1 * 10 + d1;   // 2 deg x 1 deg squares
+  for (int dlon = -3; dlon <= 3; ++dlon)
+    for (int dlat = -4; dlat <= 4; ++dlat) {
+      int x = lon + dlon, y = lat + dlat;
+      if ((!dlon && !dlat) || x < 0 || x >= 180 || y < 0 || y >= 180) continue;
+      QString sq = QString (QChar ('A' + x / 10)) + QChar ('A' + y / 10) + QChar ('0' + x % 10) + QChar ('0' + y % 10);
+      double km = distance_km (mine + "ll", sq + "ll");
+      if (km >= 0. && km <= max_km) found << qMakePair (km, sq);
+    }
+  std::sort (found.begin (), found.end ());
+  QStringList out;
+  for (auto const& p : found) out << p.second;
+  return out;
 }
 
 QString next_query (QString const& my_grid, QStringList const& fields,

@@ -70,13 +70,17 @@ namespace AwardSpotter
   QString next_query (QString const& my_grid, QStringList const& fields,
                       QStringList const& calls, QString const& mode, int & cursor);
 
-  // How many distinct stations a typical receiver in my 4-character grid
-  // square heard on `band` since since_ms: the median over receivers other
-  // than `self` that heard at least min_heard. -1 if fewer than
-  // min_receivers qualify.
+  // How many distinct stations a typical receiver within max_km of my_grid
+  // heard on `band` since since_ms: the median over receivers other than
+  // `self` that heard at least min_heard. -1 if fewer than min_receivers
+  // qualify.
   int nearby_heard_median (QList<Report> const& reports, QString const& my_grid,
                            QString const& band, QString const& self, qint64 since_ms,
-                           int min_receivers = 3, int min_heard = 5);
+                           double max_km = 300., int min_receivers = 2, int min_heard = 5);
+
+  // The 4-character grid squares (other than mine) whose centers lie within
+  // max_km of my_grid, nearest first.
+  QStringList squares_near (QString const& my_grid, double max_km);
 }
 
 #endif

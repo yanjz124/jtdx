@@ -770,6 +770,10 @@ private:
   QHash<QString, qint64> m_atuTunedMs;   // band -> last ATU tune
   QHash<QString, qint64> m_heardOnBand;  // base call -> last decoded, current band
   int m_rxLowStrikes = 0;
+  QList<AwardSpotter::Report> m_nearbyReports;  // last 15 min from my square and its neighbors
+  int m_nearbyPollCount = 0;
+  int m_neighborIdx = 0;
+  QHash<QString, qint64> m_squareQuietUntil;    // neighbor square -> skip until (no receivers there)
   qint64 m_atuRetuneAskedMs = 0;
   QString m_atuRetuneWhy;            // non-empty: a retune is waiting for a quiet moment       // TX held while the rig reports no frequency
   QString m_complianceWarned;        // last FCC-guard reason shown in a dialog

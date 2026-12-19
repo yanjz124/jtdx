@@ -4720,11 +4720,26 @@ void MainWindow::award_spot_tick()
       || m_awardNeeds.need_count() == 0 || m_awardSpotProc || now < m_awardSpotNextMs) return;
   // PSK Reporter asks automated clients for at most one query every 5 minutes.
   m_awardSpotNextMs = now + 5 * 60 * 1000;
-  QString query = AwardSpotter::next_query(myGrid, m_awardNeeds.spot_fields(), m_awardNeeds.spot_calls(),
-                                           m_mode, m_awardSpotCursor);
+  // On a band the ATU retune watches, one poll in three asks about a
+  // neighboring square instead: my own square (FM14) often has only one
+  // other receiver, too few to say what "normal" receive is.
+  QString neighbor;
+  if (atu_retune_band(m_currentBand) && m_config.atu_tune_on_band_change() && ++m_nearbyPollCount % 3 == 0) {
+    QStringList squares = AwardSpotter::squares_near(myGrid, 300.);
+    for (int i = 0; i < squares.size() && neighbor.isEmpty(); ++i) {
+      QString sq = squares.at((m_neighborIdx + i) % squares.size());
+      if (m_squareQuietUntil.value(sq) > now) continue;
+      neighbor = sq;
+      m_neighborIdx = (m_neighborIdx + i + 1) % squares.size();
+    }
+  }
+  QString query = !neighbor.isEmpty()
+      ? "callsign=" + neighbor + "&modify=grid&flowStartSeconds=-900&rronly=1&mode=" + m_mode
+      : AwardSpotter::next_query(myGrid, m_awardNeeds.spot_fields(), m_awardNeeds.spot_calls(),
+                                 m_mode, m_awardSpotCursor);
   m_awardSpotProc = new QProcess(this);
   connect(m_awardSpotProc, static_cast<void (QProcess::*)(int, QProcess::ExitStatus)>(&QProcess::finished),
-          this, [this, query](int code, QProcess::ExitStatus status) {
+          this, [this, query, neighbor](int code, QProcess::ExitStatus status) {
     QByteArray body = m_awardSpotProc->readAllStandardOutput();
     QByteArray err = m_awardSpotProc->readAllStandardError();
     m_awardSpotProc->deleteLater();
@@ -4744,8 +4759,23 @@ void MainWindow::award_spot_tick()
       return m_awardNeeds.need_for_station(cn, Radio::base_callsign(call), grid);
     };
     auto reports = AwardSpotter::parse_reports(body);
-    if (query.startsWith("callsign=" + m_config.my_grid().left(4).toUpper() + "&"))
-      atu_retune_check(reports);
+    bool mine = query.startsWith("callsign=" + m_config.my_grid().left(4).toUpper() + "&");
+    if (mine || !neighbor.isEmpty()) {
+      m_nearbyReports << reports;
+      qint64 keep = now - 15 * 60000;
+      m_nearbyReports.erase(std::remove_if(m_nearbyReports.begin(), m_nearbyReports.end(),
+                                           [keep](AwardSpotter::Report const& r) { return r.when_ms < keep; }),
+                            m_nearbyReports.end());
+      if (!neighbor.isEmpty()) {
+        QSet<QString> rx;
+        for (auto const& r : reports)
+          if (r.receiver_grid.startsWith(neighbor) && AwardSpotter::band_for_hz(r.hz) == m_currentBand) rx.insert(r.receiver);
+        if (rx.isEmpty()) m_squareQuietUntil[neighbor] = now + 6 * 3600 * 1000LL;  // sea or empty: skip it a while
+        writeToALLTXT(QString("ATU: %1 receivers in %2 on %3: %4").arg(rx.size()).arg(neighbor, m_currentBand)
+                      .arg(QStringList(rx.values()).join(' ')));
+      }
+      atu_retune_check(m_nearbyReports);
+    }
     auto fresh = AwardSpotter::find_spots(reports, m_config.my_grid(), need, 1500., now);
     writeToALLTXT(QString("Award spotter: %1: %2 reports, %3 needed station(s) heard near you")
                   .arg(query.section('&', 0, 0)).arg(reports.size()).arg(fresh.size()));

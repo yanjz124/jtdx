@@ -178,7 +178,7 @@ namespace BandPlanner
   // hear under low_ratio of what a typical nearby receiver hears.
   struct RetunePolicy {
     double low_ratio = 0.4;
-    int low_polls = 2;      // checks in a row (about 15 min apart)
+    int low_polls = 3;      // checks in a row (one per PSK Reporter poll, 5-7 min apart)
     int window_min = 15;    // what both counts cover
     int gap_min = 60;       // at most one retune per band per hour
   };
