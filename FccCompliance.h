@@ -40,6 +40,11 @@ namespace FccCompliance
   struct Result {
     bool allowed = true;
     QString reason;  // human-readable when !allowed
+    // The rig did not report a frequency (rig control lost): hold TX, but
+    // this is no reason to lock it. On 2026-12-18 at 02:52Z the KX2 was
+    // unplugged for a minute; the dial read 0 Hz and the guard locked TX for
+    // "data emissions at 2.175 kHz".
+    bool frequency_unknown = false;
   };
 
   // Occupied bandwidth in Hz for a JTDX TX mode name. Conservative values.
